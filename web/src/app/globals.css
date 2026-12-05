@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --cream: #FDFBD4;
+  --espresso: #38240D;
+  --cocoa: #713600;
+  --amber: #C05800;
+  --backdrop: #F4EFE4;
+  --surface-card: #FFFFFF;
+  --tonal: rgba(113, 54, 0, 0.08);
+  --tonal-strong: rgba(113, 54, 0, 0.14);
+  --amber-soft: rgba(192, 88, 0, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--backdrop);
+  color: var(--espresso);
+  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  margin: 0;
+  overflow-x: hidden;
+}
+
+.dot-grid {
+  background-color: var(--cream);
+  background-image: radial-gradient(rgba(113, 54, 0, 0.22) 1.15px, transparent 1.15px);
+  background-size: 20px 20px;
+}
+
+.m3-card {
+  border-radius: 24px;
+  box-shadow: 0 2px 12px rgba(56, 36, 13, 0.06), 0 1px 2px rgba(56, 36, 13, 0.04);
+}
+
+.m3-pill {
+  border-radius: 9999px;
+}

@@ -1,13 +1,13 @@
 # Project Vishwakarma — Engineering TODO List
 
 ## Phase 0 — DeepSeek Harness (`dsh`) Setup, Tokens & App Shell
-- [ ] Clone and pin a commit of `deepseek-ai/deepseek-harness` (`pnpm install && pnpm run build`)
-- [ ] Create isolated plugin workspace (`plugins/vishwakarma-*`) so upstream `dsh` updates don't break app code
-- [ ] Initialize Next.js (App Router) + React + TypeScript + Tailwind CSS frontend (`web/`) connected to `dsh` via `packages/api/` & `packages/sdk/` (JSON-RPC)
-- [ ] Configure Google Fonts (`Inter` for UI/nodes, `JetBrains Mono` for edge pills, code, and telemetry)
-- [ ] Define **Chocolate Truffle** CSS variables (`#FDFBD4`, `#38240D`, `#713600`, `#C05800`, tonal fills, `24px` Material 3 card tokens) in `globals.css`
-- [ ] Build the responsive 38% / 62% split-screen layout with floating `24px` rounded panels and minimal top chrome
-- [ ] Wire Provider Settings modal to `dsh` `packages/settings/` & `packages/credentials/` (NVIDIA NIM, OpenRouter, OpenAI, Anthropic, Custom OpenAI-compatible Endpoint)
+- [x] Clone and pin a commit of `deepseek-ai/deepseek-harness` (`da0d9842537f4ce472691d53ad9467eaa5a0b0a8` / `0.2.3-alpha.4` via `harness.lock.json` & `scripts/setup-harness.sh`)
+- [x] Create isolated plugin workspace (`plugins/vishwakarma-providers`, `plugins/vishwakarma-canvas`, `cordis.yml`) so upstream `dsh` updates don't break app code
+- [x] Initialize Next.js (App Router) + React + TypeScript + Tailwind CSS frontend (`web/`) with `dshClient.ts` bridge
+- [x] Configure Google Fonts (`Inter` for UI/nodes, `JetBrains Mono` for edge pills, code, and telemetry)
+- [x] Define **Chocolate Truffle** CSS variables (`#FDFBD4`, `#38240D`, `#713600`, `#C05800`, tonal fills, `24px` Material 3 card tokens) in `web/src/app/globals.css`
+- [x] Build the responsive 38% / 62% split-screen layout with floating `24px` rounded panels and minimal top chrome (`WorkspaceShell.tsx`, `TopHeaderBar.tsx`)
+- [x] Build Provider Settings modal (`ProviderSettingsModal.tsx`) for NVIDIA NIM, OpenRouter, OpenAI, Anthropic, and Custom OpenAI-compatible Endpoint
 
 ## Phase 1 — Precision Pure-SVG & Pretext Engine (Frontend Core)
 - [ ] Install `@chenglou/pretext`, `elkjs`, `d3`, `motion`, `zustand`, `immer`, `zod`

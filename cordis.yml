@@ -1,0 +1,7 @@
+# DeepSeek Harness (Cordis) plugin configuration for Vishwakarma
+plugins:
+  ./plugins/vishwakarma-providers:
+    defaultProvider: openrouter
+  ./plugins/vishwakarma-canvas:
+    autoSelectSurface: true
+    defaultSurface: graph

@@ -1,0 +1,184 @@
+'use client';
+
+import { useState } from 'react';
+import { X, Check, Server } from 'lucide-react';
+import {
+  PROVIDER_PRESETS,
+  type ProviderConfig,
+  type ProviderId,
+} from '@/lib/providers';
+import { syncProviderToDsh } from '@/lib/dshClient';
+
+interface ProviderSettingsModalProps {
+  open: boolean;
+  config: ProviderConfig;
+  onClose: () => void;
+  onSave: (next: ProviderConfig) => void;
+}
+
+export function ProviderSettingsModal({
+  open,
+  config,
+  onClose,
+  onSave,
+}: ProviderSettingsModalProps) {
+  const [draft, setDraft] = useState<ProviderConfig>(config);
+  const [saving, setSaving] = useState(false);
+
+  if (!open) return null;
+
+  const activePreset =
+    PROVIDER_PRESETS.find((p) => p.id === draft.providerId) ?? PROVIDER_PRESETS[0];
+
+  const handleSelectProvider = (id: ProviderId) => {
+    const preset = PROVIDER_PRESETS.find((p) => p.id === id);
+    if (!preset) return;
+    setDraft((prev) => ({
+      ...prev,
+      providerId: id,
+      baseUrl: preset.defaultBaseUrl,
+      modelId: preset.defaultModel,
+    }));
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    await syncProviderToDsh(draft);
+    onSave(draft);
+    setSaving(false);
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: 'rgba(56, 36, 13, 0.35)', backdropFilter: 'blur(4px)' }}
+    >
+      <div
+        className="w-full max-w-lg bg-white m3-card p-6"
+        style={{ border: '1px solid rgba(113, 54, 0, 0.14)' }}
+      >
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2.5">
+            <div
+              className="w-9 h-9 rounded-2xl flex items-center justify-center"
+              style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
+            >
+              <Server className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-espresso">AI Provider Settings</h2>
+              <p className="text-xs text-cocoa">
+                Synced to DeepSeek Harness credentials · Offline models parked for V2
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 m3-pill flex items-center justify-center hover:opacity-80"
+            style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+            aria-label="Close provider settings"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Provider Pills */}
+          <div className="flex flex-wrap gap-1.5">
+            {PROVIDER_PRESETS.map((preset) => {
+              const selected = draft.providerId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleSelectProvider(preset.id)}
+                  className="px-3 py-1.5 text-xs font-medium m3-pill transition-colors"
+                  style={
+                    selected
+                      ? { background: 'var(--espresso)', color: 'var(--cream)' }
+                      : { background: 'var(--tonal)', color: 'var(--espresso)' }
+                  }
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-cocoa mb-1">Base URL</label>
+              <input
+                type="url"
+                required
+                value={draft.baseUrl}
+                onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })}
+                className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
+                style={{
+                  background: 'var(--backdrop)',
+                  border: '1px solid rgba(113, 54, 0, 0.2)',
+                  color: 'var(--espresso)',
+                }}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-cocoa mb-1">Model ID</label>
+              <input
+                type="text"
+                required
+                value={draft.modelId}
+                onChange={(e) => setDraft({ ...draft, modelId: e.target.value })}
+                className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
+                style={{
+                  background: 'var(--backdrop)',
+                  border: '1px solid rgba(113, 54, 0, 0.2)',
+                  color: 'var(--espresso)',
+                }}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-cocoa mb-1">API Key</label>
+              <input
+                type="password"
+                value={draft.apiKey}
+                placeholder={activePreset.keyPlaceholder}
+                onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
+                className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
+                style={{
+                  background: 'var(--backdrop)',
+                  border: '1px solid rgba(113, 54, 0, 0.2)',
+                  color: 'var(--espresso)',
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium m3-pill"
+              style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 text-xs font-semibold m3-pill inline-flex items-center gap-1.5"
+              style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
+            >
+              <Check className="w-3.5 h-3.5" />
+              {saving ? 'Saving...' : 'Save Provider'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

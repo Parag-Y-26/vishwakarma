@@ -1,0 +1,16 @@
+{
+  "name": "vishwakarma",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Vishwakarma — Split-screen AI living SVG canvas powered by DeepSeek Harness (Cordis) & @chenglou/pretext",
+  "scripts": {
+    "setup:harness": "bash scripts/setup-harness.sh",
+    "dev:web": "pnpm --filter @vishwakarma/web dev",
+    "build:web": "pnpm --filter @vishwakarma/web build",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=9.0.0"
+  }
+}
