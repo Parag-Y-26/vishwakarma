@@ -128,7 +128,7 @@ export function WorkspaceShell() {
     {
       id: 'welcome',
       role: 'ai',
-      text: 'Vishwakarma Phase 1 pure-SVG + Pretext engine is active. Use the canvas morph controls or send prompts like "next", "add Payment Service", "focus orders-db", or "reset" to explore patches locally (Phase 2 connects live dsh LLM streaming). Upload an image to trigger baidu/Unlimited-SVG on demand.',
+      text: 'Vishwakarma Phase 2 live dsh routing is ready when a provider is configured. Offline mode keeps the pure-SVG demo: try "next", "add Payment Service", "focus orders-db", or "reset". Upload an image to trigger baidu/Unlimited-SVG on demand.',
     },
   ]);
 
@@ -164,8 +164,59 @@ export function WorkspaceShell() {
     e.target.value = '';
   };
 
+  const handleLiveSend = async (prompt: string) => {
+    const now = Date.now();
+    const assistantId = `a-live-${now}`;
+    if (!sessionIdRef.current) {
+      sessionIdRef.current = `session-${crypto.randomUUID().replaceAll('-', '')}`;
+    }
+    const sessionId = sessionIdRef.current;
+    setIsSending(true);
+    setMessages((prev) => [
+      ...prev,
+      { id: `u-live-${now}`, role: 'user', text: prompt },
+      { id: assistantId, role: 'ai', text: 'Thinking with dsh…' },
+    ]);
+
+    const updateAssistant = (text: string, complete = false) => {
+      const state = useSceneStore.getState();
+      setMessages((prev) => prev.map((message) => message.id === assistantId
+        ? {
+            ...message,
+            text,
+            ...(complete && state.activeTurnIndex > 0 ? { turnIndex: state.activeTurnIndex } : {}),
+          }
+        : message));
+    };
+
+    let latestText = '';
+    let finalResponse = '';
+    try {
+      for await (const event of streamDshPrompt({ prompt, sessionId })) {
+        if (event.type === 'run_complete') {
+          finalResponse = event.finalResponse;
+          continue;
+        }
+        if (event.type === 'run_error') throw new Error(event.error);
+        if (event.type === 'assistant_message') {
+          latestText = event.text;
+          updateAssistant(latestText || 'Canvas updated.');
+          continue;
+        }
+        useSceneStore.getState().ingestCordisEvent(event);
+      }
+      const response = finalResponse || latestText || 'Turn complete.';
+      updateAssistant(response, true);
+    } catch (error) {
+      updateAssistant(error instanceof Error ? error.message : 'dsh prompt failed', true);
+    } finally {
+      setIsSending(false);
+    }
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSending) return;
     const trimmed = input.trim();
     if (!trimmed && !pendingImage) return;
 
@@ -203,6 +254,11 @@ export function WorkspaceShell() {
       } finally {
         setIsTracing(false);
       }
+      return;
+    }
+
+    if (dshConnected && trimmed.length > 0) {
+      await handleLiveSend(trimmed);
       return;
     }
 
@@ -587,14 +643,16 @@ export function WorkspaceShell() {
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder='Explore patches ("next", "add cache", "focus orders-db") or upload an image...'
+                placeholder={dshConnected
+                  ? 'Ask dsh to build or morph a living canvas...'
+                  : 'Explore patches ("next", "add cache", "focus orders-db") or upload an image...'}
 
                 className="flex-1 bg-transparent text-sm outline-none text-espresso"
               />
 
               <button
                 type="submit"
-                disabled={isTracing}
+                disabled={isTracing || isSending}
                 className="w-8 h-8 m3-pill flex items-center justify-center shrink-0 transition-transform active:scale-95"
                 style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
                 aria-label="Send message"
@@ -661,6 +719,7 @@ export function WorkspaceShell() {
         onSave={(next) => {
           saveProviderConfig(next);
           setProviderConfig(next);
+          void checkDshHealth().then((status) => setDshConnected(status.connected));
         }}
       />
     </div>

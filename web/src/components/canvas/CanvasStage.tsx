@@ -301,10 +301,18 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
     if (hasAutoBootstrappedRef.current) return;
     hasAutoBootstrappedRef.current = true;
     const current = useSceneStore.getState();
-    if (current.snapshot.nodeOrder.length === 0 && current.history.length <= 1) {
+    if (!dshConnected && current.snapshot.nodeOrder.length === 0 && current.history.length <= 1) {
       current.applyCanvasUpdate(PHASE1_DEMO_STEPS[0].update);
     }
-  }, []);
+  }, [dshConnected]);
+
+  useEffect(() => {
+    if (!dshConnected) return;
+    hasInitialFitRef.current = false;
+    solvedTurnsRef.current.clear();
+    lastResolvedSignatureRef.current = null;
+    resetScene('graph');
+  }, [dshConnected, resetScene]);
 
   // 2. Run the 4-stage measurement-before-layout pipeline with async cancellation guards.
   useEffect(() => {
@@ -419,6 +427,7 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
   }, [isCurrentLayoutResolved, focusedKey, snapshot.layout, snapshot.selection.focusedNodeIds]);
 
   const advanceOneDemoStep = useCallback((): boolean => {
+    if (dshConnected) return false;
     if (activeTurnIndex < history.length - 1) {
       scrubToTurn(activeTurnIndex + 1);
       return true;
@@ -428,7 +437,7 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
       return result.ok;
     }
     return false;
-  }, [activeTurnIndex, history.length, scrubToTurn, applyCanvasUpdate]);
+  }, [activeTurnIndex, history.length, scrubToTurn, applyCanvasUpdate, dshConnected]);
 
   // 4. Play Morph timer advancing smoothly across turns / PHASE1_DEMO_STEPS.
   useEffect(() => {
@@ -445,6 +454,7 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
   }, [isPlayingMorph, advanceOneDemoStep]);
 
   const handleTogglePlayMorph = () => {
+    if (dshConnected) return;
     if (isPlayingMorph) {
       setIsPlayingMorph(false);
       return;
@@ -474,7 +484,7 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
     solvedTurnsRef.current.clear();
     lastResolvedSignatureRef.current = null;
     resetScene('graph');
-    applyCanvasUpdate(PHASE1_DEMO_STEPS[0].update);
+    if (!dshConnected) applyCanvasUpdate(PHASE1_DEMO_STEPS[0].update);
   };
 
   const handleSelectTurnPill = (turnIdx: number) => {
@@ -499,10 +509,13 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
     [snapshot.selection.focusedNodeIds],
   );
 
-  const totalStepPills = Math.max(history.length - 1, PHASE1_DEMO_STEPS.length);
-  const canAdvanceNext =
-    activeTurnIndex < history.length - 1 || activeTurnIndex < PHASE1_DEMO_STEPS.length;
-  const activeStepMeta =
+  const totalStepPills = dshConnected
+    ? Math.max(0, history.length - 1)
+    : Math.max(history.length - 1, PHASE1_DEMO_STEPS.length);
+  const canAdvanceNext = !dshConnected && (
+    activeTurnIndex < history.length - 1 || activeTurnIndex < PHASE1_DEMO_STEPS.length
+  );
+  const activeStepMeta = !dshConnected &&
     activeTurnIndex >= 1 && activeTurnIndex <= PHASE1_DEMO_STEPS.length
       ? PHASE1_DEMO_STEPS[activeTurnIndex - 1]
       : undefined;
