@@ -42,15 +42,13 @@ body {
 }
 
 .traced-svg-canvas [data-svg-id] {
-  transition: filter 140ms ease, outline 140ms ease;
+  transition: filter 140ms ease, opacity 140ms ease;
 }
 
 .traced-svg-canvas [data-svg-id]:hover {
-  filter: drop-shadow(0 0 3px rgba(113, 54, 0, 0.35));
+  filter: drop-shadow(0 0 3px rgba(113, 54, 0, 0.45));
 }
 
 .traced-svg-canvas [data-svg-id][data-svg-selected='true'] {
-  outline: 2.5px solid #C05800;
-  outline-offset: 3px;
-  filter: drop-shadow(0 0 5px rgba(192, 88, 0, 0.55));
+  filter: drop-shadow(0 0 2px #C05800) drop-shadow(0 0 7px rgba(192, 88, 0, 0.65));
 }

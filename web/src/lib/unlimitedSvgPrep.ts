@@ -33,6 +33,7 @@ const SVG_SANITIZE_CONFIG = {
  * 1. Composite transparent pixels onto white (#FFFFFF) so alpha never turns black.
  * 2. Resize long edge to 2048px preserving aspect ratio (no tiling).
  * 3. Center on a 2048x2048 gray (#7F7F7F) canvas.
+ * 4. Encode as high-quality WebP (falling back to JPEG) to keep tunnel payloads small.
  */
 export async function prepareImageForUnlimitedSvg(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
@@ -63,7 +64,11 @@ export async function prepareImageForUnlimitedSvg(file: File): Promise<string> {
     ctx.fillRect(dx, dy, drawW, drawH);
     ctx.drawImage(bitmap, dx, dy, drawW, drawH);
 
-    return canvas.toDataURL('image/png');
+    const webp = canvas.toDataURL('image/webp', 0.92);
+    if (webp.startsWith('data:image/webp')) {
+      return webp;
+    }
+    return canvas.toDataURL('image/jpeg', 0.92);
   } finally {
     bitmap.close();
   }
