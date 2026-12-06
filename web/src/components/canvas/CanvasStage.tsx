@@ -569,6 +569,7 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
 
       {/* Top Floating Chocolate Truffle HUD: Phase 1 Demo Morph Controls */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2">
+        {!dshConnected && (
         <div
           className="pointer-events-auto flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 m3-pill shadow-sm"
           style={{
@@ -667,6 +668,7 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
             })}
           </div>
         </div>
+        )}
 
         {activeStepMeta && (
           <div
