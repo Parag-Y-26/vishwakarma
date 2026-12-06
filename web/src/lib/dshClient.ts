@@ -37,7 +37,12 @@ export async function syncProviderToDsh(config: ProviderConfig): Promise<boolean
     const res = await fetch(`${DSH_API_BASE}/provider`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(config),
+      body: JSON.stringify({
+        providerId: config.providerId,
+        baseUrl: config.baseUrl,
+        apiKey: config.apiKey,
+        modelId: config.modelId,
+      }),
     });
     if (!res.ok) return false;
     const body: unknown = await res.json();

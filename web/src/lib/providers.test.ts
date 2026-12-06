@@ -48,6 +48,7 @@ afterEach(() => {
 describe('provider preference persistence', () => {
   it('never writes API keys to localStorage', () => {
     saveProviderConfig({
+      ...getDefaultProviderConfig(),
       providerId: 'openai',
       baseUrl: 'https://api.openai.com/v1',
       modelId: 'gpt-4.1',
