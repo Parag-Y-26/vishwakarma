@@ -26,6 +26,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: link:../../harness/packages/core/session
         version: link:../../harness/packages/core/session
+      '@deepseek-ai/dsh-session-store':
+        specifier: link:../../harness/packages/core/session-store
+        version: link:../../harness/packages/core/session-store
       '@deepseek-ai/dsh-tools':
         specifier: link:../../harness/packages/core/tools
         version: link:../../harness/packages/core/tools
@@ -36,6 +39,9 @@ importers:
         specifier: ^4.6.6
         version: 4.6.7
     devDependencies:
+      '@deepseek-ai/dsh-session-data':
+        specifier: link:../../harness/packages/core/session-data
+        version: link:../../harness/packages/core/session-data
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
@@ -66,6 +72,16 @@ importers:
       zod:
         specifier: ^4.6.6
         version: 4.6.7
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
+  plugins/vishwakarma-creator:
+    dependencies:
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
     devDependencies:
       typescript:
         specifier: ^5.7.3
@@ -255,6 +271,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: link:../harness/packages/core/session
         version: link:../harness/packages/core/session
+      '@deepseek-ai/dsh-session-data':
+        specifier: link:../harness/packages/core/session-data
+        version: link:../harness/packages/core/session-data
+      '@deepseek-ai/dsh-session-data-persisted':
+        specifier: link:../harness/packages/session/session-data-persisted
+        version: link:../harness/packages/session/session-data-persisted
+      '@deepseek-ai/dsh-session-persistence':
+        specifier: link:../harness/packages/session/session-persistence
+        version: link:../harness/packages/session/session-persistence
+      '@deepseek-ai/dsh-session-persistence-jsonl':
+        specifier: link:../harness/packages/session/session-persistence-jsonl
+        version: link:../harness/packages/session/session-persistence-jsonl
       d3:
         specifier: ^7.9.2
         version: 7.9.2

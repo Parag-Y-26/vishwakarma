@@ -67,7 +67,10 @@ export function projectNotification(
       timestamp,
     }];
   }
-  if (event.type === 'canvas/updated' && 'patch' in data) {
+  if (
+    (event.type === 'plugin:vishwakarma-canvas/updated' || event.type === 'canvas/updated') &&
+    'patch' in data
+  ) {
     const seq = 'seq' in event && typeof event.seq === 'number' ? event.seq : undefined;
     return [{
       type: 'deliverable_patch',

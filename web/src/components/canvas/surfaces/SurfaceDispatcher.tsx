@@ -30,7 +30,23 @@ import { StepperHudControls, StepperSvgLayer } from '@/components/canvas/surface
 import { TimelineHudControls, TimelineSvgLayer } from '@/components/canvas/surfaces/TimelineSurface';
 import { WhiteboardHudControls, WhiteboardSvgLayer } from '@/components/canvas/surfaces/WhiteboardSurface';
 import { WireframeHudControls, WireframeSvgLayer } from '@/components/canvas/surfaces/WireframeSurface';
+import { useSceneStore } from '@/store/sceneStore';
 import type { NodeStatus, SceneLayout, SceneSnapshot } from '@/types/scene';
+
+function toSyncMilestoneStatus(
+  status: NodeStatus,
+): 'done' | 'active' | 'risk' | 'planned' {
+  switch (status) {
+    case 'done':
+      return 'done';
+    case 'active':
+      return 'active';
+    case 'warning':
+      return 'risk';
+    default:
+      return 'planned';
+  }
+}
 
 const DECISION_PLOT_BOX = { x: 48, y: 74, width: 420, height: 320 } as const;
 
@@ -333,10 +349,17 @@ export function SurfaceSvgBody({
           onSelectNode={onSelectNode}
           onHoverNode={onHoverNode}
           onToggleTaskStatus={(taskId, current) => {
+            const nextStatus = nextMilestoneStatus(current);
             controller.setTimelineStatuses((prev) => ({
               ...prev,
-              [taskId]: nextMilestoneStatus(current),
+              [taskId]: nextStatus,
             }));
+            useSceneStore.getState().recordManualEdit({
+              kind: 'toggle_milestone',
+              milestoneId: taskId,
+              status: toSyncMilestoneStatus(nextStatus),
+              timestamp: Date.now(),
+            });
           }}
         />
       ) : null;
@@ -377,9 +400,18 @@ export function SurfaceHudOverlay({
         <SimulationHudControls
           spec={controller.simSpec}
           values={controller.simOverrides}
-          onChangeValue={(id, val) =>
-            controller.setSimOverrides((prev) => ({ ...prev, [id]: val }))
-          }
+          onChangeValue={(id, val) => {
+            controller.setSimOverrides((prev) => ({ ...prev, [id]: val }));
+            const variable = controller.simSpec?.variables.find((v) => v.id === id);
+            useSceneStore.getState().recordManualEdit({
+              kind: 'set_slider',
+              sliderId: id,
+              ...(variable?.label ? { label: variable.label } : {}),
+              value: val,
+              ...(variable?.unit ? { unit: variable.unit } : {}),
+              timestamp: Date.now(),
+            });
+          }}
           onReset={() => controller.setSimOverrides({})}
         />
       ) : null;

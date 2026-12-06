@@ -17,9 +17,13 @@ import {
 import { TopHeaderBar } from './TopHeaderBar';
 import { ProviderSettingsModal } from './ProviderSettingsModal';
 import { NodeChip } from './chat/NodeChip';
+import { TurnDiffPill } from './chat/TurnDiffPill';
 import { CanvasStage } from './canvas/CanvasStage';
 import { PHASE1_DEMO_STEPS } from '@/engine/demoPatches';
+import { downloadStandaloneSvg } from '@/engine/svgExporter';
+import { formatManualEditsForPrompt } from '@/lib/canvasSync';
 import { checkDshHealth, streamDshPrompt } from '@/lib/dshClient';
+import { forkSessionAtTurn, type SessionBranch } from '@/lib/sessionBranching';
 import {
   buildCritiqueCanvasUpdate,
   buildDeclutterCanvasUpdate,
@@ -125,11 +129,13 @@ export function WorkspaceShell() {
   const snapshot = useSceneStore((s) => s.snapshot);
   const history = useSceneStore((s) => s.history);
   const activeTurnIndex = useSceneStore((s) => s.activeTurnIndex);
+  const pendingManualEdits = useSceneStore((s) => s.pendingManualEdits);
   const applyCanvasUpdate = useSceneStore((s) => s.applyCanvasUpdate);
   const scrubToTurn = useSceneStore((s) => s.scrubToTurn);
   const selectNode = useSceneStore((s) => s.selectNode);
   const hoverNode = useSceneStore((s) => s.hoverNode);
   const focusNodes = useSceneStore((s) => s.focusNodes);
+  const clearManualEdits = useSceneStore((s) => s.clearManualEdits);
   const resetScene = useSceneStore((s) => s.resetScene);
 
   const [providerConfig, setProviderConfig] = useState<ProviderConfig>(
@@ -152,6 +158,9 @@ export function WorkspaceShell() {
   const [traceError, setTraceError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  const [forkingTurn, setForkingTurn] = useState<number | null>(null);
+  const [branches, setBranches] = useState<SessionBranch[]>([]);
+  const [activeBranchId, setActiveBranchId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
@@ -405,6 +414,49 @@ export function WorkspaceShell() {
     liveAbortRef.current?.abort();
   };
 
+  const handleForkTurn = async (turnIndex: number) => {
+    if (isSending || isTracing || forkingTurn !== null) return;
+    if (!sessionIdRef.current) {
+      sessionIdRef.current = `session-${crypto.randomUUID().replaceAll('-', '')}`;
+    }
+    const parentSessionId = sessionIdRef.current;
+    setForkingTurn(turnIndex);
+
+    try {
+      const forked = await forkSessionAtTurn({ parentSessionId, turnIndex });
+      setSurfaceOverride(null);
+      scrubToTurn(turnIndex);
+      sessionIdRef.current = forked.branch.id;
+      setActiveBranchId(forked.branch.id);
+      setBranches((prev) => {
+        const rootIncluded =
+          prev.length > 0
+            ? prev
+            : [
+                {
+                  id: parentSessionId,
+                  label: 'Main branch',
+                  parentSessionId: null,
+                  forkedAtTurn: 0,
+                  createdAt: Date.now(),
+                },
+              ];
+        return [...rootIncluded, forked.branch];
+      });
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-fork-${Date.now()}`,
+          role: 'ai',
+          text: `Branched "${forked.branch.label}" (${forked.source === 'dsh' ? 'persisted in dsh' : 'local standby'}) from Turn ${turnIndex}. Prompts now continue on this branch.`,
+          turnIndex,
+        },
+      ]);
+    } finally {
+      setForkingTurn(null);
+    }
+  };
+
   const handleLiveSend = async (promptForLlm: string, displayUserText?: string) => {
     liveAbortRef.current?.abort();
     const controller = new AbortController();
@@ -416,6 +468,8 @@ export function WorkspaceShell() {
       sessionIdRef.current = `session-${crypto.randomUUID().replaceAll('-', '')}`;
     }
     const sessionId = sessionIdRef.current;
+    const editsHeader = formatManualEditsForPrompt(useSceneStore.getState().pendingManualEdits);
+    const effectivePrompt = editsHeader ? `${editsHeader}\n\n${promptForLlm}` : promptForLlm;
     setIsSending(true);
     setMessages((prev) => [
       ...prev,
@@ -445,7 +499,7 @@ export function WorkspaceShell() {
     let finalResponse = '';
     let latestDiffSummary: string | undefined;
     try {
-      for await (const event of streamDshPrompt({ prompt: promptForLlm, sessionId }, controller.signal)) {
+      for await (const event of streamDshPrompt({ prompt: effectivePrompt, sessionId }, controller.signal)) {
         if (controller.signal.aborted) break;
         if (event.type === 'run_complete') {
           finalResponse = event.finalResponse;
@@ -468,6 +522,9 @@ export function WorkspaceShell() {
       if (controller.signal.aborted) {
         updateAssistant(latestText || 'Turn cancelled.', true, latestDiffSummary);
         return;
+      }
+      if (editsHeader) {
+        useSceneStore.getState().clearManualEdits();
       }
       const response = finalResponse || latestText || 'Turn complete.';
       updateAssistant(response, true, latestDiffSummary);
@@ -828,38 +885,16 @@ export function WorkspaceShell() {
   };
 
   const handleExportSvg = () => {
-    const svg = document.getElementById('vishwakarma-canvas-svg');
-    if (!svg || !(svg instanceof SVGSVGElement)) return;
+    const candidate =
+      document.getElementById('vishwakarma-canvas-svg') ??
+      tracedContainerRef.current?.querySelector('svg');
+    if (!candidate || !(candidate instanceof SVGSVGElement)) return;
 
-    const clone = svg.cloneNode(true) as SVGSVGElement;
-    clone.querySelectorAll('[data-svg-selected]').forEach((el) => {
-      el.removeAttribute('data-svg-selected');
+    downloadStandaloneSvg(candidate, {
+      surfaceName: activeSurface,
+      embedThemeStyles: true,
+      backgroundFill: '#FDFBD4',
     });
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
-
-    const rect = svg.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      const w = Math.round(rect.width);
-      const h = Math.round(rect.height);
-      clone.setAttribute('width', String(w));
-      clone.setAttribute('height', String(h));
-      if (!clone.getAttribute('viewBox')) {
-        clone.setAttribute('viewBox', `0 0 ${w} ${h}`);
-      }
-    }
-
-    const serializer = new XMLSerializer();
-    const serialized = serializer.serializeToString(clone);
-    const svgDocument = `<?xml version="1.0" encoding="UTF-8"?>\n${serialized}`;
-
-    const blob = new Blob([svgDocument], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `vishwakarma-${activeSurface}.svg`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const maxTurnIndex = Math.max(0, history.length - 1);
@@ -945,6 +980,44 @@ export function WorkspaceShell() {
             </span>
           </div>
 
+          {branches.length > 0 && (
+            <div
+              className="px-4 py-2 flex flex-wrap items-center gap-1.5"
+              style={{
+                background: 'rgba(244, 239, 228, 0.45)',
+                borderBottom: '1px solid rgba(113, 54, 0, 0.08)',
+              }}
+            >
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-cocoa">
+                <GitBranch className="w-3 h-3" />
+                <span>Branches:</span>
+              </span>
+              {branches.map((branch) => {
+                const isActive = branch.id === activeBranchId;
+                return (
+                  <button
+                    key={branch.id}
+                    type="button"
+                    disabled={isSending || isTracing}
+                    onClick={() => {
+                      sessionIdRef.current = branch.id;
+                      setActiveBranchId(branch.id);
+                    }}
+                    className="px-2 py-0.5 text-[10.5px] font-medium m3-pill transition-colors disabled:opacity-50"
+                    style={
+                      isActive
+                        ? { background: 'var(--espresso)', color: 'var(--cream)' }
+                        : { background: 'var(--tonal)', color: 'var(--espresso)' }
+                    }
+                    title={`Switch active session to ${branch.id}`}
+                  >
+                    {branch.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
             {messages.map((msg) => {
               const msgTurnIndex = msg.turnIndex;
@@ -1004,31 +1077,18 @@ export function WorkspaceShell() {
                       </p>
                     </div>
                     {turnAvailable && msgTurnIndex !== undefined && (
-                      <div className="flex flex-wrap items-center gap-1.5 px-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSurfaceOverride(null);
-                            scrubToTurn(msgTurnIndex);
-                          }}
-                          className="px-2.5 py-0.5 text-[11px] font-mono font-semibold m3-pill transition-colors"
-                          style={
-                            isCurrentTurn
-                              ? { background: 'var(--espresso)', color: 'var(--cream)' }
-                              : { background: 'var(--tonal)', color: 'var(--espresso)' }
-                          }
-                        >
-                          Turn {msgTurnIndex}
-                        </button>
-                        {msg.diffSummary && (
-                          <span
-                            className="px-2.5 py-0.5 text-[11px] font-mono font-medium m3-pill"
-                            style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
-                          >
-                            {msg.diffSummary}
-                          </span>
-                        )}
-                      </div>
+                      <TurnDiffPill
+                        turnIndex={msgTurnIndex}
+                        isCurrentTurn={isCurrentTurn}
+                        diffSummary={msg.diffSummary}
+                        forking={forkingTurn === msgTurnIndex}
+                        disabled={isSending || isTracing}
+                        onScrub={(turnIdx) => {
+                          setSurfaceOverride(null);
+                          scrubToTurn(turnIdx);
+                        }}
+                        onFork={(turnIdx) => void handleForkTurn(turnIdx)}
+                      />
                     )}
                   </div>
                 </div>
@@ -1117,8 +1177,31 @@ export function WorkspaceShell() {
 
           {/* Floating Google-Style Pill Composer with On-Demand Image Upload */}
           <div className="p-3.5 pt-2 space-y-2">
-            {(pendingImage || selectedLayerId || focusedCanvasNode) && (
+            {(pendingImage || selectedLayerId || focusedCanvasNode || pendingManualEdits.length > 0) && (
               <div className="flex flex-wrap items-center gap-1.5">
+                {pendingManualEdits.length > 0 && (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium m3-pill"
+                    style={{
+                      background: 'var(--amber-soft)',
+                      color: 'var(--amber)',
+                      border: '1px solid rgba(192, 88, 0, 0.25)',
+                    }}
+                    title="Manual canvas edits will be synced on the next live AI turn"
+                  >
+                    <span>
+                      {pendingManualEdits.length}{' '}
+                      {pendingManualEdits.length === 1 ? 'manual edit' : 'manual edits'} queued
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => clearManualEdits()}
+                      aria-label="Clear queued manual canvas edits"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
                 {pendingImage && (
                   <span
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium m3-pill"

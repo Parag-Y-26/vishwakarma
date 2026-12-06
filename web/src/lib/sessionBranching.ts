@@ -6,6 +6,14 @@ import { z } from 'zod';
  * replay and native session forking, with deterministic offline fallback.
  */
 
+export const ForkSessionRequestSchema = z.object({
+  sessionId: z.string().trim().min(1),
+  turnIndex: z.number().int().min(0),
+  label: z.string().trim().min(1).max(80).optional(),
+});
+
+export type ForkSessionRequest = z.infer<typeof ForkSessionRequestSchema>;
+
 export const SessionBranchSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),

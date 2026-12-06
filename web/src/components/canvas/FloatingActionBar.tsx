@@ -1,8 +1,17 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
-import { MessageCircleQuestion, MessageSquareText, Sparkles, Wand2, X } from 'lucide-react';
+import {
+  Check,
+  MessageCircleQuestion,
+  MessageSquareText,
+  Pencil,
+  Sparkles,
+  Trash2,
+  Wand2,
+  X,
+} from 'lucide-react';
 import type { FloatingBarPosition, NodeActionKind } from '@/lib/nodeChips';
 import type { SceneNode } from '@/types/scene';
 
@@ -12,6 +21,8 @@ export interface FloatingActionBarProps {
   hasSurfaceHud?: boolean;
   disabled?: boolean;
   onAction: (action: NodeActionKind, node: SceneNode) => void;
+  onRenameNode?: (nodeId: string, nextLabel: string) => void;
+  onDeleteNode?: (nodeId: string) => void;
   onClearSelection: () => void;
 }
 
@@ -38,8 +49,26 @@ export function FloatingActionBar({
   hasSurfaceHud = false,
   disabled = false,
   onAction,
+  onRenameNode,
+  onDeleteNode,
   onClearSelection,
 }: FloatingActionBarProps) {
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [draftLabel, setDraftLabel] = useState(node.label);
+
+  useEffect(() => {
+    setIsRenaming(false);
+    setDraftLabel(node.label);
+  }, [node.id, node.label]);
+
+  const commitRename = () => {
+    const trimmed = draftLabel.trim();
+    if (trimmed.length > 0 && trimmed !== node.label) {
+      onRenameNode?.(node.id, trimmed);
+    }
+    setIsRenaming(false);
+  };
+
   const inlinePosStyle = position
     ? {
         left: `${position.left}px`,
@@ -66,13 +95,54 @@ export function FloatingActionBar({
         backdropFilter: 'blur(8px)',
       }}
     >
-      <span
-        className="px-2 py-0.5 text-[11px] font-mono font-semibold m3-pill truncate max-w-[120px]"
-        style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
-        title={node.label}
-      >
-        {node.label}
-      </span>
+      {isRenaming ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            commitRename();
+          }}
+          className="inline-flex items-center gap-1"
+        >
+          <input
+            type="text"
+            autoFocus
+            value={draftLabel}
+            onChange={(e) => setDraftLabel(e.target.value)}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Escape') {
+                setDraftLabel(node.label);
+                setIsRenaming(false);
+              }
+            }}
+            aria-label={`Rename ${node.label}`}
+            className="px-2 py-0.5 text-[11px] font-mono font-semibold m3-pill w-28 focus:outline-none"
+            style={{
+              background: 'var(--amber-soft)',
+              color: 'var(--espresso)',
+              border: '1px solid rgba(192, 88, 0, 0.45)',
+            }}
+          />
+          <button
+            type="submit"
+            aria-label={`Save name for ${node.label}`}
+            className="w-6 h-6 m3-pill inline-flex items-center justify-center transition-opacity hover:opacity-80"
+            style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
+          >
+            <Check className="w-3 h-3" />
+          </button>
+        </form>
+      ) : (
+        <span
+          className="px-2 py-0.5 text-[11px] font-mono font-semibold m3-pill truncate max-w-[120px]"
+          style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
+          title={node.label}
+        >
+          {node.label}
+        </span>
+      )}
 
       {NODE_ACTION_ITEMS.map((item) => {
         const isAsk = item.id === 'ask';
@@ -97,6 +167,41 @@ export function FloatingActionBar({
           </button>
         );
       })}
+
+      {onRenameNode && !isRenaming && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={(e) => {
+            e.stopPropagation();
+            setDraftLabel(node.label);
+            setIsRenaming(true);
+          }}
+          aria-label={`Rename node ${node.label}`}
+          title="Rename node"
+          className="w-6 h-6 m3-pill inline-flex items-center justify-center transition-opacity hover:opacity-80 disabled:opacity-50"
+          style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+        >
+          <Pencil className="w-3 h-3" />
+        </button>
+      )}
+
+      {onDeleteNode && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDeleteNode(node.id);
+          }}
+          aria-label={`Delete node ${node.label}`}
+          title="Delete node"
+          className="w-6 h-6 m3-pill inline-flex items-center justify-center transition-opacity hover:opacity-80 disabled:opacity-50"
+          style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+      )}
 
       <button
         type="button"

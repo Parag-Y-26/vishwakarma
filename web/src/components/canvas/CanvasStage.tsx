@@ -135,6 +135,8 @@ export function CanvasStage({
   const scrubToTurn = useSceneStore((s) => s.scrubToTurn);
   const selectNode = useSceneStore((s) => s.selectNode);
   const hoverNode = useSceneStore((s) => s.hoverNode);
+  const renameNode = useSceneStore((s) => s.renameNode);
+  const deleteNode = useSceneStore((s) => s.deleteNode);
   const resetScene = useSceneStore((s) => s.resetScene);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -681,6 +683,12 @@ export function CanvasStage({
           }
           disabled={actionsDisabled}
           onAction={onNodeAction}
+          onRenameNode={(nodeId, nextLabel) => {
+            renameNode(nodeId, nextLabel);
+          }}
+          onDeleteNode={(nodeId) => {
+            deleteNode(nodeId);
+          }}
           onClearSelection={() => selectNode(null)}
         />
       )}

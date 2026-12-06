@@ -16,7 +16,7 @@ export interface DshHealthStatus {
   error?: string;
 }
 
-const DSH_HEALTH_TIMEOUT_MS = 22_000;
+const DSH_HEALTH_TIMEOUT_MS = 32_000;
 
 export async function checkDshHealth(): Promise<DshHealthStatus> {
   try {

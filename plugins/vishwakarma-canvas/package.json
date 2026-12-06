@@ -12,11 +12,13 @@
     "@deepseek-ai/cordis": "link:../../harness/vendor/cordis",
     "@deepseek-ai/dsh-agent": "link:../../harness/packages/core/agent",
     "@deepseek-ai/dsh-session": "link:../../harness/packages/core/session",
+    "@deepseek-ai/dsh-session-store": "link:../../harness/packages/core/session-store",
     "@deepseek-ai/dsh-tools": "link:../../harness/packages/core/tools",
     "@deepseek-ai/schemastery": "link:../../harness/vendor/schemastery",
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-session-data": "link:../../harness/packages/core/session-data",
     "typescript": "^5.7.3"
   }
 }

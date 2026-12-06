@@ -1,23 +1,37 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { healthMock, configureMock } = vi.hoisted(() => ({
-  healthMock: vi.fn(),
-  configureMock: vi.fn(),
-}));
+const { healthMock, configureMock, forkSessionMock, MockDshSessionNotFoundError } = vi.hoisted(() => {
+  class MockNotFoundError extends Error {
+    constructor(message: string) {
+      super(message);
+      this.name = 'DshSessionNotFoundError';
+    }
+  }
+  return {
+    healthMock: vi.fn(),
+    configureMock: vi.fn(),
+    forkSessionMock: vi.fn(),
+    MockDshSessionNotFoundError: MockNotFoundError,
+  };
+});
 
 vi.mock('../../../server/dshRuntime', () => ({
+  DshSessionNotFoundError: MockDshSessionNotFoundError,
   dshRuntime: {
     health: healthMock,
     configure: configureMock,
+    forkSession: forkSessionMock,
   },
 }));
 
 import { GET as getHealth } from './health/route';
 import { POST as postProvider } from './provider/route';
+import { POST as postSessionFork } from './session/fork/route';
 
 beforeEach(() => {
   healthMock.mockReset();
   configureMock.mockReset();
+  forkSessionMock.mockReset();
 });
 
 describe('/api/dsh/health and /api/dsh/provider routes', () => {
@@ -65,6 +79,58 @@ describe('/api/dsh/health and /api/dsh/provider routes', () => {
     await expect(badResponse.json()).resolves.toEqual({
       synced: false,
       error: 'Remote provider endpoints must use HTTPS',
+    });
+  });
+
+  it('forks a session via POST /api/dsh/session/fork with 200, 404, and 400 status codes', async () => {
+    const branch = {
+      id: 'session-forked123',
+      label: 'Fork @ Turn 1',
+      parentSessionId: 'session-root',
+      forkedAtTurn: 1,
+      createdAt: 1700000000000,
+    };
+    forkSessionMock.mockResolvedValueOnce({ ok: true, branch });
+
+    const okResponse = await postSessionFork(
+      new Request('http://localhost/api/dsh/session/fork', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: 'session-root',
+          turnIndex: 1,
+          label: 'Fork @ Turn 1',
+        }),
+      }),
+    );
+    expect(okResponse.status).toBe(200);
+    await expect(okResponse.json()).resolves.toEqual({ ok: true, branch });
+
+    forkSessionMock.mockRejectedValueOnce(
+      new MockDshSessionNotFoundError('Session "missing" is not persisted in dsh storage'),
+    );
+    const notFoundResponse = await postSessionFork(
+      new Request('http://localhost/api/dsh/session/fork', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'missing', turnIndex: 1 }),
+      }),
+    );
+    expect(notFoundResponse.status).toBe(404);
+    await expect(notFoundResponse.json()).resolves.toMatchObject({ ok: false });
+
+    forkSessionMock.mockRejectedValueOnce(new Error('Invalid fork payload'));
+    const badResponse = await postSessionFork(
+      new Request('http://localhost/api/dsh/session/fork', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: '', turnIndex: -1 }),
+      }),
+    );
+    expect(badResponse.status).toBe(400);
+    await expect(badResponse.json()).resolves.toEqual({
+      ok: false,
+      error: 'Invalid fork payload',
     });
   });
 });

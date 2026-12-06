@@ -112,6 +112,24 @@ describe('projectNotification', () => {
     expect(projectNotification(notify('session.event', {
       sessionId: 's-2',
       event: {
+        type: 'plugin:vishwakarma-canvas/updated',
+        seq: 10,
+        time: 205,
+        ignorable: true,
+        data: { patch },
+      },
+    }), toolNames)).toEqual([
+      {
+        type: 'deliverable_patch',
+        patch,
+        deliverableId: 'canvas:s-2:10',
+        timestamp: 205,
+      },
+    ]);
+
+    expect(projectNotification(notify('session.event', {
+      sessionId: 's-2',
+      event: {
         type: 'assistant/message',
         time: 210,
         data: {

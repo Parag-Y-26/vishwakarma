@@ -18,6 +18,7 @@ import {
   type SessionMessageProjection,
 } from '@deepseek-ai/dsh-session';
 import { apply } from './index.ts';
+import { CANVAS_UPDATED_RECORD_TYPE } from '../../vishwakarma-canvas/src/types.ts';
 import {
   CanvasUpdateSchema,
   createEmptySceneSnapshot,
@@ -50,12 +51,12 @@ function oldSummary(text = 'stale summary'): UserMessage {
 
 function createFixture(snapshot: SceneSnapshot) {
   const listeners = new Map<string, unknown>();
-  let projection: SessionMessageProjection<'canvas/updated'> | undefined;
+  let projection: SessionMessageProjection | undefined;
   const on = vi.fn((event: string, listener: unknown) => {
     listeners.set(event, listener);
     return vi.fn();
   });
-  const registerMessageProjection = vi.fn((def: SessionMessageProjection<'canvas/updated'>) => {
+  const registerMessageProjection = vi.fn((def: SessionMessageProjection) => {
     projection = def;
     return async () => {};
   });
@@ -164,10 +165,10 @@ describe('vishwakarma-context plugin', () => {
     expect(fixture.readSnapshot).not.toHaveBeenCalled();
   });
 
-  it('registers canvas/updated message projection that freezes compacted superseded patches idempotently', () => {
+  it('registers plugin:vishwakarma-canvas/updated message projection that freezes compacted superseded patches idempotently', () => {
     const fixture = createFixture(createEmptySceneSnapshot('graph'));
     const projection = fixture.getProjection();
-    expect(projection.type).toBe('canvas/updated');
+    expect(projection.type).toBe(CANVAS_UPDATED_RECORD_TYPE);
 
     const a1 = createAssistantMessage({
       content: [{ type: 'tool-call', id: firstCall, name: 'update_canvas', arguments: '{"action":"patch_scene","ops":[]}' }],
@@ -189,7 +190,7 @@ describe('vishwakarma-context plugin', () => {
       { type: 'assistant/message', seq: SessionSeq(2), time: 3, surfaceOp: 'append', data: { turn: 2, step: 1, message: a2 } },
     ] as unknown as SessionEvent[];
 
-    const updates = projection.project(events[2] as SessionEvent<'canvas/updated'>, {
+    const updates = projection.project(events[2] as unknown as SessionEvent, {
       nodes: [SessionSeq(0), SessionSeq(1), SessionSeq(2)],
       events,
       baseSeq: SessionLogOffset(0),
@@ -207,7 +208,7 @@ describe('vishwakarma-context plugin', () => {
     expect(Object.isFrozen(compactedResult)).toBe(true);
     expect(updates.has(SessionSeq(2))).toBe(false);
 
-    const secondRun = projection.project(events[2] as SessionEvent<'canvas/updated'>, {
+    const secondRun = projection.project(events[2] as unknown as SessionEvent, {
       nodes: [SessionSeq(0), SessionSeq(1), SessionSeq(2)],
       events,
       baseSeq: SessionLogOffset(0),

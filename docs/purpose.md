@@ -12,6 +12,7 @@ Every frontend component and DeepSeek Harness (`dsh`) Cordis plugin in Vishwakar
 | **vishwakarma-subagents** | `plugins/vishwakarma-subagents/` | Uses `packages/subagent/` (`ctx.subagents.startActivation`) to run parallel **Critique** (burnt-amber circle callouts) and **Declutter** (>12 node clusters) child agents. |
 | **vishwakarma-grounded** | `plugins/vishwakarma-grounded/` | Registers an in-process TypeScript `ctx.lsp` provider over `ctx.fs`, plus `codebase_to_blueprint` (`fs` + `lsp`) and `research_to_decision` (`web` + `mcpManager`). |
 | **Surface Skill Packs** | `plugins/vishwakarma-surfaces/*` | Packages each of the 8 surfaces as a lightweight `packages/skill/` `SKILL.md` + `ctx.effect()` schema loaded on demand when the AI switches surfaces. |
+| **vishwakarma-creator** | `plugins/vishwakarma-creator/` | Creator Mode Cordis plugin (`creator/register-surface`, `creator/unregister-surface`, `creator/list-surfaces`) validating safe pure-SVG custom surface templates with Zod. |
 | **dsh Core Subsystems** | `packages/session/`, `fs/`, `lsp/`, `web/`, `mcp/`, `extensions/` | Provides durable append-only replay & session forking (time-travel), codebase/LSP/web grounding, MCP tools, and Creator Mode runtime plugins. |
 
 ## 2. Shell & Navigation Components (Frontend)

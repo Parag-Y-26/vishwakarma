@@ -612,4 +612,61 @@ describe('sceneStore', () => {
     ]);
     useSceneStore.getState().resetScene('graph');
   });
+
+  it('records, compacts, renames, deletes, and clears pendingManualEdits', () => {
+    const setup = store.getState().applyCanvasUpdate({
+      action: 'patch_scene',
+      ops: [
+        { op: 'add_node', node: { id: 'api', label: 'API Gateway' } },
+        { op: 'add_node', node: { id: 'cache', label: 'Redis Cache' } },
+      ],
+    });
+    expect(setup.ok).toBe(true);
+    expect(store.getState().pendingManualEdits).toEqual([]);
+
+    expect(
+      store.getState().recordManualEdit({
+        kind: 'set_slider',
+        sliderId: 'rps',
+        label: 'Traffic',
+        value: 500,
+        unit: 'req/s',
+        timestamp: 100,
+      }),
+    ).toBe(true);
+    expect(
+      store.getState().recordManualEdit({
+        kind: 'set_slider',
+        sliderId: 'rps',
+        label: 'Traffic',
+        value: 900,
+        unit: 'req/s',
+        timestamp: 200,
+      }),
+    ).toBe(true);
+    expect(store.getState().pendingManualEdits).toHaveLength(1);
+    expect(store.getState().pendingManualEdits[0]).toMatchObject({
+      kind: 'set_slider',
+      sliderId: 'rps',
+      value: 900,
+    });
+
+    const renamed = store.getState().renameNode('api', 'Edge Gateway');
+    expect(renamed.ok).toBe(true);
+    expect(store.getState().snapshot.nodes.api.label).toBe('Edge Gateway');
+
+    const deleted = store.getState().deleteNode('cache');
+    expect(deleted.ok).toBe(true);
+    expect(store.getState().snapshot.nodes.cache).toBeUndefined();
+
+    expect(store.getState().pendingManualEdits).toHaveLength(3);
+    expect(store.getState().pendingManualEdits.map((e) => e.kind)).toEqual([
+      'set_slider',
+      'rename_node',
+      'delete_node',
+    ]);
+
+    store.getState().clearManualEdits();
+    expect(store.getState().pendingManualEdits).toEqual([]);
+  });
 });

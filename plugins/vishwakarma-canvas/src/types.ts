@@ -3,6 +3,9 @@ import type { SurfaceType } from '../../../web/src/types/scene.ts';
 import type { CanvasUpdatedEventData } from './scene.ts';
 import type CanvasService from './index.ts';
 
+/** Durable ignorable plugin record type written into dsh session logs for canvas updates. */
+export const CANVAS_UPDATED_RECORD_TYPE = 'plugin:vishwakarma-canvas/updated' as const;
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     canvas: CanvasService;
@@ -15,8 +18,8 @@ declare module '@deepseek-ai/cordis' {
 }
 
 declare module '@deepseek-ai/dsh-session/types' {
-  interface SessionEventMap {
+  interface PluginRecordMap {
     /** Complete post-update canvas state and the semantic patch that produced it. */
-    'canvas/updated': CanvasUpdatedEventData;
+    'plugin:vishwakarma-canvas/updated': CanvasUpdatedEventData;
   }
 }

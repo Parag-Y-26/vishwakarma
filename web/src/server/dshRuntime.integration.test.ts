@@ -189,7 +189,7 @@ describe.skipIf(!hasHarness)('real dsh SDK canvas composition', () => {
         modelId: 'mock-canvas',
       });
       const health = await runtime.health();
-      expect(health).toMatchObject({ connected: true });
+      expect(health).toEqual({ connected: true, endpoint: '/api/dsh' });
       const runtimePatch = parse(await readFile(join(home, 'vishwakarma.cordis.yml'), 'utf8')) as Array<{
         insert?: Array<{ id: string }>;
       }>;
@@ -203,6 +203,7 @@ describe.skipIf(!hasHarness)('real dsh SDK canvas composition', () => {
         'lsp',
         'tool-lsp',
         'vishwakarma-grounded',
+        'vishwakarma-creator',
       ]);
 
       const turn1Events: DshEvent[] = [];
@@ -275,6 +276,31 @@ describe.skipIf(!hasHarness)('real dsh SDK canvas composition', () => {
         .at(-1);
       expect(latestSkillsBlock).toContain('vishwakarma-surface-simulation');
       expect(latestSkillsBlock).not.toContain('vishwakarma-surface-graph');
+
+      // Phase 4: Native dsh session forking at Turn 1 & resuming on the forked branch
+      await expect(
+        runtime.forkSession({ sessionId: 'does-not-exist', turnIndex: 1 }),
+      ).rejects.toMatchObject({ name: 'DshSessionNotFoundError' });
+
+      const forked = await runtime.forkSession({
+        sessionId: 'integration-canvas',
+        turnIndex: 1,
+        label: 'Fork @ Turn 1',
+      });
+      expect(forked.ok).toBe(true);
+      expect(forked.branch.parentSessionId).toBe('integration-canvas');
+      expect(forked.branch.forkedAtTurn).toBe(1);
+
+      const forkTurn = await runtime.runPrompt(
+        { prompt: 'Compare fork', sessionId: forked.branch.id },
+        () => undefined,
+      );
+      expect(forkTurn.finalResponse).toBe('Bottleneck analyzed.');
+      const forkReqText = serializedMessagesText(requestBodies[5]);
+      expect(forkReqText).toContain('Add an API node');
+      expect(forkReqText).toContain('Compare fork');
+      expect(forkReqText).not.toContain('Switch to simulation');
+      expect(forkReqText).not.toContain('Explain the bottleneck');
     } finally {
       await runtime.close();
     }

@@ -2,12 +2,14 @@ import { Service, type Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Session } from '@deepseek-ai/dsh-session';
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store';
 import type { SurfaceType } from '../../../web/src/types/scene.ts';
-import './types.ts';
+import { CANVAS_UPDATED_RECORD_TYPE } from './types.ts';
 import {
   createEmptySceneSnapshot,
   reduceCanvasUpdate,
   type CanvasUpdate,
+  type CanvasUpdatedEventData,
   type SceneSnapshot,
 } from './scene.ts';
 import { createUpdateCanvasTool, type UpdateCanvasResult } from './tool.ts';
@@ -73,7 +75,11 @@ export default class CanvasService extends Service {
     const events = session.snapshotEvents();
     for (let index = events.length - 1; index >= 0; index -= 1) {
       const event = events[index];
-      if (event?.type === 'canvas/updated') return event.data.snapshot;
+      const eventType: string | undefined = event?.type;
+      if (eventType === CANVAS_UPDATED_RECORD_TYPE || eventType === 'canvas/updated') {
+        const data = event?.data as Partial<CanvasUpdatedEventData> | undefined;
+        if (data?.snapshot) return data.snapshot;
+      }
     }
     return createEmptySceneSnapshot(this.config.defaultSurface);
   }
@@ -87,7 +93,7 @@ export default class CanvasService extends Service {
     }
     const previous = this.snapshot(session);
     const snapshot = reduceCanvasUpdate(previous, update);
-    const event = session.append('canvas/updated', {
+    const seq = appendPluginRecord(session, CANVAS_UPDATED_RECORD_TYPE, {
       turn: boundary.lastTurn,
       callId,
       patch: update,
@@ -101,7 +107,7 @@ export default class CanvasService extends Service {
       turn: boundary.lastTurn,
       nodeCount: snapshot.nodeOrder.length,
       edgeCount: snapshot.edgeOrder.length,
-      deliverableId: `canvas:${session.id}:${String(event.seq)}`,
+      deliverableId: `canvas:${session.id}:${String(seq)}`,
     };
   }
 }

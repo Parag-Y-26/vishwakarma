@@ -2,8 +2,8 @@ import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent';
 import { createUserMessage, freezeMessage, type Message } from '@deepseek-ai/dsh-llm';
-import { deriveEventMessage, type SessionSeq } from '@deepseek-ai/dsh-session';
-import type {} from '../../vishwakarma-canvas/src/types.ts';
+import { deriveEventMessage, type SessionEventType, type SessionSeq } from '@deepseek-ai/dsh-session';
+import { CANVAS_UPDATED_RECORD_TYPE } from '../../vishwakarma-canvas/src/types.ts';
 import { renderCanonicalSceneSummary } from '../../vishwakarma-canvas/src/scene.ts';
 import { compactRawCanvasPatches } from './history.ts';
 
@@ -45,7 +45,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
 
   ctx.sessions.registerMessageProjection({
-    type: 'canvas/updated',
+    type: CANVAS_UPDATED_RECORD_TYPE as unknown as SessionEventType,
     project(_event, context) {
       const surfaceSeqs: SessionSeq[] = [];
       const currentMessages: Message[] = [];

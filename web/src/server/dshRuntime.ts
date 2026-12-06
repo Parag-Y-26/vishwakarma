@@ -5,6 +5,10 @@ import { Context } from '@deepseek-ai/cordis';
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local';
 import { DeepSeekHarness, type HarnessNotification, type RunResult } from '@deepseek-ai/dsh-sdk-client';
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session';
+import { PersistedSessionDataService } from '@deepseek-ai/dsh-session-data-persisted';
+import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence';
+import * as sessionPersistenceJsonl from '@deepseek-ai/dsh-session-persistence-jsonl';
 import { stringify } from 'yaml';
 import { z } from 'zod';
 import {
@@ -13,6 +17,7 @@ import {
   type ProviderId,
 } from '../lib/providers';
 import { DshRunRequestSchema, type DshEvent } from '../lib/dshEvents';
+import { ForkSessionRequestSchema, type SessionBranch } from '../lib/sessionBranching';
 import { projectNotification } from './notifications';
 
 const PROJECT_ROOT = process.env.VISHWAKARMA_ROOT
@@ -75,10 +80,19 @@ export interface DshHealth {
   error?: string;
 }
 
+/** Raised when a requested persisted dsh session cannot be found in storage. */
+export class DshSessionNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DshSessionNotFoundError';
+  }
+}
+
 /** Owns the SDK child process, selected route, and credential writes for this server. */
 export class DshRuntimeManager {
   private preferences: ProviderPreferences | undefined;
   private harness: DeepSeekHarness | undefined;
+  private readonly activeSessions = new Set<string>();
   private queue: Promise<void> = Promise.resolve();
 
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
@@ -159,6 +173,10 @@ export class DshRuntimeManager {
             name: join(PROJECT_ROOT, 'plugins/vishwakarma-grounded/src/index.ts'),
             config: { registerBuiltinTypeScriptLsp: true, defaultMaxBlueprintNodes: 18 },
           },
+          {
+            id: 'vishwakarma-creator',
+            name: join(PROJECT_ROOT, 'plugins/vishwakarma-creator/src/index.ts'),
+          },
         ],
       },
     ];
@@ -179,16 +197,49 @@ export class DshRuntimeManager {
       patches: [RUNTIME_PATCH_PATH],
       provider: config.providerId,
       model: config.modelId,
-      initializeTimeoutMs: 20_000,
+      initializeTimeoutMs: 30_000,
     });
     return this.harness;
   }
 
   private async closeHarness(): Promise<void> {
     const current = this.harness;
+    this.activeSessions.clear();
     if (!current) return;
     this.harness = undefined;
     await current.close();
+  }
+
+  private async withPersistedSessionData<T>(
+    operation: (ctx: Context) => Promise<T>,
+  ): Promise<T> {
+    const sessionsRoot = join(DSH_HOME, 'sessions');
+    await mkdir(sessionsRoot, { recursive: true });
+    const ctx = new Context();
+    const persistenceFiber = ctx.plugin(sessionPersistenceJsonl, {
+      root: sessionsRoot,
+      compression: 'zstd',
+    });
+    const dataFiber = ctx.plugin(PersistedSessionDataService);
+    try {
+      await persistenceFiber;
+      await dataFiber;
+      return await operation(ctx);
+    } finally {
+      await dataFiber.dispose().catch(() => undefined);
+      await persistenceFiber.dispose().catch(() => undefined);
+    }
+  }
+
+  private async hasPersistedSession(sessionId: string): Promise<boolean> {
+    return this.withPersistedSessionData(async (ctx) => {
+      try {
+        const snapshot = await ctx.sessionPersistence.stat(SessionId(sessionId));
+        return snapshot !== undefined;
+      } catch {
+        return false;
+      }
+    });
   }
 
   health(): Promise<DshHealth> {
@@ -252,6 +303,13 @@ export class DshRuntimeManager {
       try {
         const harness = await this.getHarness();
         if (aborted || signal?.aborted) throw this.abortReason(signal!);
+        if (request.sessionId && !this.activeSessions.has(request.sessionId)) {
+          if (await this.hasPersistedSession(request.sessionId)) {
+            await harness.resumeSession(request.sessionId);
+          }
+          this.activeSessions.add(request.sessionId);
+        }
+        if (aborted || signal?.aborted) throw this.abortReason(signal!);
         const toolNames = new Map<string, string>();
         const result = await harness.run(request.prompt, {
           sessionId: request.sessionId,
@@ -260,6 +318,7 @@ export class DshRuntimeManager {
             for (const event of projectNotification(notification, toolNames)) emit(event);
           },
         });
+        this.activeSessions.add(result.sessionId);
         if (aborted || signal?.aborted) throw this.abortReason(signal!);
         emit({
           type: 'run_complete',
@@ -271,6 +330,67 @@ export class DshRuntimeManager {
       } finally {
         signal?.removeEventListener('abort', onAbort);
       }
+    });
+  }
+
+  /**
+   * Fork a persisted dsh session at a specific UI turn boundary using `dsh` session persistence.
+   */
+  forkSession(input: unknown): Promise<{ ok: true; branch: SessionBranch }> {
+    return this.serialize(async () => {
+      const request = ForkSessionRequestSchema.parse(input);
+      const branchId = `session-${randomUUID().replaceAll('-', '')}`;
+      const createdAt = Date.now();
+      const label = request.label ?? `Fork @ Turn ${request.turnIndex}`;
+
+      await this.withPersistedSessionData(async (ctx) => {
+        let parentData;
+        try {
+          parentData = await ctx.sessionData.open(SessionId(request.sessionId), { mode: 'read' });
+        } catch (error) {
+          if (error instanceof SessionPersistenceNotFoundError) {
+            throw new DshSessionNotFoundError(
+              `Session "${request.sessionId}" is not persisted in dsh storage`,
+            );
+          }
+          throw error;
+        }
+
+        const events = parentData.snapshotEvents();
+        if (events.length === 0) {
+          throw new DshSessionNotFoundError(
+            `Session "${request.sessionId}" has no committed events to fork`,
+          );
+        }
+
+        const turnEnds = events.filter((event) => event.type === 'turn/end');
+        const boundarySeq =
+          request.turnIndex === 0
+            ? events[0]!.seq
+            : turnEnds.length > 0
+              ? turnEnds[Math.min(request.turnIndex - 1, turnEnds.length - 1)]!.seq
+              : events[events.length - 1]!.seq;
+
+        const childData = await parentData.fork(SessionId(branchId), {
+          at: SessionSeq(boundarySeq),
+          meta: {
+            parentSession: SessionId(request.sessionId),
+            origin: 'side',
+          },
+        });
+        await childData.close();
+      });
+
+      return {
+        ok: true,
+        branch: {
+          id: branchId,
+          label,
+          parentSessionId: request.sessionId,
+          forkedAtTurn: request.turnIndex,
+          createdAt,
+        },
+      };
     });
   }
 

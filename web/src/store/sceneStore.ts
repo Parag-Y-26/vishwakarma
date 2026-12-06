@@ -4,6 +4,11 @@ import { produce, type Draft } from 'immer';
 import { create } from 'zustand';
 import type { z } from 'zod';
 import {
+  ManualCanvasEditSchema,
+  compactManualEdits,
+  type ManualCanvasEdit,
+} from '@/lib/canvasSync';
+import {
   CanvasUpdateSchema,
   createEmptySceneSnapshot,
   type AnnotationStyle,
@@ -83,6 +88,7 @@ export interface SceneStoreState {
   lastError: string | null;
   telemetry: SceneTelemetry;
   focusRequestCount: number;
+  pendingManualEdits: ManualCanvasEdit[];
 }
 
 /**
@@ -97,6 +103,10 @@ export interface SceneStoreActions {
   selectNode: (nodeId: string | null, additive?: boolean) => void;
   hoverNode: (nodeId: string | null) => void;
   focusNodes: (nodeIds: string[]) => void;
+  recordManualEdit: (rawEdit: ManualCanvasEdit) => boolean;
+  clearManualEdits: () => void;
+  renameNode: (nodeId: string, nextLabel: string) => ApplyCanvasUpdateResult;
+  deleteNode: (nodeId: string) => ApplyCanvasUpdateResult;
   resetScene: (surface?: SurfaceType) => void;
 }
 
@@ -620,6 +630,7 @@ function createInitialStoreState(surface: SurfaceType = 'graph'): SceneStoreStat
       lastEventAt: null,
     },
     focusRequestCount: 0,
+    pendingManualEdits: [],
   };
 }
 
@@ -838,6 +849,78 @@ export function createSceneStore(initialSurface: SurfaceType = 'graph') {
               : state.focusRequestCount,
         };
       });
+    },
+
+    recordManualEdit: (rawEdit) => {
+      const parsed = ManualCanvasEditSchema.safeParse(rawEdit);
+      if (!parsed.success) return false;
+      set((state) => ({
+        pendingManualEdits: compactManualEdits([...state.pendingManualEdits, parsed.data]),
+      }));
+      return true;
+    },
+
+    clearManualEdits: () => {
+      set({ pendingManualEdits: [] });
+    },
+
+    renameNode: (nodeId, nextLabel) => {
+      const node = get().snapshot.nodes[nodeId];
+      if (!node) {
+        return { ok: false, error: `Cannot rename unknown node "${nodeId}"` };
+      }
+      const trimmed = nextLabel.trim();
+      if (trimmed.length === 0) {
+        return { ok: false, error: 'Node label cannot be empty' };
+      }
+      if (trimmed === node.label) {
+        return { ok: true, diffSummary: 'No label change' };
+      }
+
+      const previousLabel = node.label;
+      const result = get().applyCanvasUpdate({
+        action: 'patch_scene',
+        ops: [
+          {
+            op: 'update_node',
+            id: nodeId,
+            changes: { label: trimmed },
+          },
+        ],
+      });
+
+      if (result.ok) {
+        get().recordManualEdit({
+          kind: 'rename_node',
+          nodeId,
+          previousLabel,
+          nextLabel: trimmed,
+          timestamp: Date.now(),
+        });
+      }
+      return result;
+    },
+
+    deleteNode: (nodeId) => {
+      const node = get().snapshot.nodes[nodeId];
+      if (!node) {
+        return { ok: false, error: `Cannot delete unknown node "${nodeId}"` };
+      }
+      const label = node.label;
+      const result = get().applyCanvasUpdate({
+        action: 'patch_scene',
+        ops: [{ op: 'remove_node', id: nodeId }],
+      });
+
+      if (result.ok) {
+        get().recordManualEdit({
+          kind: 'delete_node',
+          nodeId,
+          label,
+          timestamp: Date.now(),
+        });
+      }
+      return result;
     },
 
     resetScene: (surface = 'graph') => {

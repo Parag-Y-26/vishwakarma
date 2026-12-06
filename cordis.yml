@@ -13,3 +13,4 @@ plugins:
     diagramTemperature: 0.1
     photoTemperature: 0.6
     maxTokens: 30000
+  ./plugins/vishwakarma-creator: {}

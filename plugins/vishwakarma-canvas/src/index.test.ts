@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Service, type Context } from '@deepseek-ai/cordis';
+import { Context, Service } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import type { Session } from '@deepseek-ai/dsh-session';
+import { buildSessionHeader, checkSessionLog, SessionId, type Session } from '@deepseek-ai/dsh-session';
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data';
+import { SessionStore } from '@deepseek-ai/dsh-session-store';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import CanvasService from './index.ts';
+import { CANVAS_UPDATED_RECORD_TYPE } from './types.ts';
 import {
   CanvasUpdateSchema,
   createEmptySceneSnapshot,
@@ -12,16 +15,16 @@ import {
 } from './scene.ts';
 
 function createFixture() {
-  const events: Array<{ type: string; seq: number; time: number; data: any }> = [];
-  const session = {
-    id: 'session-1',
-    snapshotEvents: () => events,
-    append: (type: string, data: unknown) => {
-      const event = { type, seq: events.length + 1, time: 1_700_000_000_000, data };
-      events.push(event);
-      return event;
-    },
-  } as unknown as Session;
+  const cordisCtx = new Context();
+  const store = new SessionStore(cordisCtx);
+  const id = SessionId('session-1');
+  const data = new ArraySessionData(
+    checkSessionLog(id, buildSessionHeader(id), undefined, undefined, 'snapshot'),
+  );
+  const session = store.prepare(data, { mode: 'create' });
+  const detach = store.enter(session);
+  store.announce(session);
+
   const boundary = { openTurnStartSeq: 1 as number | null, lastTurn: 3 };
   const unregister = vi.fn();
   const register = vi.fn((_tool: ToolDefinition) => unregister);
@@ -34,7 +37,7 @@ function createFixture() {
     agents: { turnBoundaryOf },
     emit,
   } as unknown as Context;
-  return { ctx, session, events, boundary, register, unregister, emit, provide };
+  return { ctx, session, detach, boundary, register, unregister, emit, provide };
 }
 
 describe('CanvasService', () => {
@@ -67,59 +70,75 @@ describe('CanvasService', () => {
       action: 'patch_scene',
       ops: [{ op: 'add_node', node: { id: 'db', label: 'Database' } }],
     }));
-    fixture.events.push(
-      { type: 'canvas/updated', seq: 1, time: 1, data: { snapshot: first } },
-      { type: 'canvas/updated', seq: 2, time: 2, data: { snapshot: latest } },
-    );
+    const fakeSession = {
+      id: 'session-fake',
+      snapshotEvents: () => [
+        { type: CANVAS_UPDATED_RECORD_TYPE, seq: 0, time: 1, ignorable: true, data: { snapshot: first } },
+        { type: CANVAS_UPDATED_RECORD_TYPE, seq: 1, time: 2, ignorable: true, data: { snapshot: latest } },
+      ],
+    } as unknown as Session;
 
-    expect(service.snapshot(fixture.session)).toBe(latest);
-    expect(service.snapshot(fixture.session).nodeOrder).toEqual(['api', 'db']);
+    expect(service.snapshot(fakeSession)).toBe(latest);
+    expect(service.snapshot(fakeSession).nodeOrder).toEqual(['api', 'db']);
   });
 
-  it('commits validated scene snapshots and emits surface changes after append', () => {
+  it('commits validated scene snapshots as ignorable plugin records and emits surface changes after append', () => {
     const fixture = createFixture();
-    const service = new CanvasService(fixture.ctx);
-    const agent = { session: fixture.session } as Agent;
-    const firstUpdate: CanvasUpdate = CanvasUpdateSchema.parse({
-      action: 'patch_scene',
-      ops: [{ op: 'add_node', node: { id: 'api', label: 'API' } }],
-    });
+    try {
+      const service = new CanvasService(fixture.ctx);
+      const agent = { session: fixture.session } as unknown as Agent;
+      const firstUpdate: CanvasUpdate = CanvasUpdateSchema.parse({
+        action: 'patch_scene',
+        ops: [{ op: 'add_node', node: { id: 'api', label: 'API' } }],
+      });
 
-    expect(service.commit(agent, 'call-1', firstUpdate)).toEqual({
-      accepted: true,
-      action: 'patch_scene',
-      surface: 'graph',
-      turn: 3,
-      nodeCount: 1,
-      edgeCount: 0,
-      deliverableId: 'canvas:session-1:1',
-    });
-    expect(fixture.events[0]?.data.patch).toEqual(firstUpdate);
-    expect(fixture.events[0]?.data.snapshot.turn).toBe(1);
-    expect(fixture.emit).toHaveBeenLastCalledWith('canvas/surface-changed', fixture.session, 'graph');
+      expect(service.commit(agent, 'call-1', firstUpdate)).toEqual({
+        accepted: true,
+        action: 'patch_scene',
+        surface: 'graph',
+        turn: 3,
+        nodeCount: 1,
+        edgeCount: 0,
+        deliverableId: 'canvas:session-1:0',
+      });
+      const eventsAfterFirst = fixture.session.snapshotEvents();
+      expect(eventsAfterFirst[0]).toMatchObject({
+        type: CANVAS_UPDATED_RECORD_TYPE,
+        ignorable: true,
+      });
+      expect((eventsAfterFirst[0]?.data as { patch: unknown }).patch).toEqual(firstUpdate);
+      expect((eventsAfterFirst[0]?.data as { snapshot: { turn: number } }).snapshot.turn).toBe(1);
+      expect(fixture.emit).toHaveBeenLastCalledWith('canvas/surface-changed', fixture.session, 'graph');
 
-    const second = service.commit(agent, 'call-2', CanvasUpdateSchema.parse({
-      action: 'patch_scene',
-      ops: [
-        { op: 'add_node', node: { id: 'db', label: 'Database' } },
-        { op: 'add_edge', edge: { id: 'api-db', source: 'api', target: 'db' } },
-      ],
-    }));
-    expect(second).toMatchObject({ nodeCount: 2, edgeCount: 1, deliverableId: 'canvas:session-1:2' });
-    expect(service.snapshot(fixture.session).turn).toBe(2);
+      const second = service.commit(agent, 'call-2', CanvasUpdateSchema.parse({
+        action: 'patch_scene',
+        ops: [
+          { op: 'add_node', node: { id: 'db', label: 'Database' } },
+          { op: 'add_edge', edge: { id: 'api-db', source: 'api', target: 'db' } },
+        ],
+      }));
+      expect(second).toMatchObject({ nodeCount: 2, edgeCount: 1, deliverableId: 'canvas:session-1:1' });
+      expect(service.snapshot(fixture.session).turn).toBe(2);
+    } finally {
+      fixture.detach();
+    }
   });
 
   it('rejects commits outside an open turn and invalid summary limits', () => {
     const fixture = createFixture();
-    fixture.boundary.openTurnStartSeq = null;
-    const service = new CanvasService(fixture.ctx);
+    try {
+      fixture.boundary.openTurnStartSeq = null;
+      const service = new CanvasService(fixture.ctx);
 
-    expect(() => service.commit({ session: fixture.session } as Agent, 'call-1', {
-      action: 'patch_scene',
-      ops: [],
-    })).toThrow('update_canvas requires an open turn');
-    expect(fixture.events).toHaveLength(0);
-    expect(() => new CanvasService(fixture.ctx, { summaryMaxChars: 1 })).toThrow(RangeError);
-    expect(() => new CanvasService(fixture.ctx, { summaryMaxChars: 2.5 })).toThrow(RangeError);
+      expect(() => service.commit({ session: fixture.session } as unknown as Agent, 'call-1', {
+        action: 'patch_scene',
+        ops: [],
+      })).toThrow('update_canvas requires an open turn');
+      expect(fixture.session.snapshotEvents()).toHaveLength(0);
+      expect(() => new CanvasService(fixture.ctx, { summaryMaxChars: 1 })).toThrow(RangeError);
+      expect(() => new CanvasService(fixture.ctx, { summaryMaxChars: 2.5 })).toThrow(RangeError);
+    } finally {
+      fixture.detach();
+    }
   });
 });
