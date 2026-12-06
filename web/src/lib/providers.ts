@@ -18,11 +18,19 @@ export interface ProviderPreset {
   keyPlaceholder: string;
 }
 
+export interface UnlimitedSvgSettings {
+  enabled: boolean;
+  endpoint: string;
+  apiKey: string;
+  imageMode: 'diagram' | 'photo';
+}
+
 export interface ProviderConfig {
   providerId: ProviderId;
   baseUrl: string;
   apiKey: string;
   modelId: string;
+  unlimitedSvg: UnlimitedSvgSettings;
 }
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
@@ -69,6 +77,11 @@ const StoredProviderPreferencesSchema = z.object({
   providerId: ProviderIdSchema.optional(),
   baseUrl: z.string().url().optional(),
   modelId: z.string().min(1).optional(),
+  unlimitedSvg: z.object({
+    enabled: z.boolean().optional(),
+    endpoint: z.string().min(1).optional(),
+    imageMode: z.enum(['diagram', 'photo']).optional(),
+  }).optional(),
 });
 
 export function getDefaultProviderConfig(): ProviderConfig {
@@ -78,6 +91,12 @@ export function getDefaultProviderConfig(): ProviderConfig {
     baseUrl: preset.defaultBaseUrl,
     apiKey: '',
     modelId: preset.defaultModel,
+    unlimitedSvg: {
+      enabled: true,
+      endpoint: 'http://127.0.0.1:8000/v1',
+      apiKey: '',
+      imageMode: 'diagram',
+    },
   };
 }
 
@@ -96,7 +115,16 @@ export function loadProviderConfig(): ProviderConfig {
     }
 
     const preferences = parsed.data;
-    const config: ProviderConfig = { ...fallback, ...preferences, apiKey: '' };
+    const config: ProviderConfig = {
+      ...fallback,
+      ...preferences,
+      apiKey: '',
+      unlimitedSvg: {
+        ...fallback.unlimitedSvg,
+        ...(preferences.unlimitedSvg ?? {}),
+        apiKey: '',
+      },
+    };
     if (raw.includes('"apiKey"')) {
       saveProviderConfig(config);
     }
@@ -114,6 +142,11 @@ export function saveProviderConfig(config: ProviderConfig): void {
       providerId: config.providerId,
       baseUrl: config.baseUrl,
       modelId: config.modelId,
+      unlimitedSvg: {
+        enabled: config.unlimitedSvg.enabled,
+        endpoint: config.unlimitedSvg.endpoint,
+        imageMode: config.unlimitedSvg.imageMode,
+      },
     });
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
   } catch {

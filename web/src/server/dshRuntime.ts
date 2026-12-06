@@ -1,0 +1,239 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
+import { Context } from '@deepseek-ai/cordis';
+import { credentialRef } from '@deepseek-ai/dsh-credentials';
+import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local';
+import { DeepSeekHarness, type HarnessNotification, type RunResult } from '@deepseek-ai/dsh-sdk-client';
+import { stringify } from 'yaml';
+import { z } from 'zod';
+import {
+  getDefaultProviderConfig,
+  PROVIDER_PRESETS,
+  type ProviderId,
+} from '../lib/providers';
+import { DshRunRequestSchema, type DshEvent } from '../lib/dshEvents';
+import { projectNotification } from './notifications';
+
+const PROJECT_ROOT = process.env.VISHWAKARMA_ROOT
+  ?? (basename(process.cwd()) === 'web' ? resolve(process.cwd(), '..') : process.cwd());
+const HARNESS_ROOT = join(PROJECT_ROOT, 'harness');
+const DSH_HOME = process.env.DSH_HOME ?? join(PROJECT_ROOT, '.dsh');
+const PREFERENCES_PATH = join(DSH_HOME, 'provider.json');
+const RUNTIME_PATCH_PATH = join(DSH_HOME, 'vishwakarma.cordis.yml');
+
+const ProviderConfigSchema = z.object({
+  providerId: z.enum(['nvidia-nim', 'openrouter', 'openai', 'anthropic', 'custom']),
+  baseUrl: z.string().url(),
+  apiKey: z.string().default(''),
+  modelId: z.string().trim().min(1),
+});
+
+const ProviderPreferencesSchema = ProviderConfigSchema.omit({ apiKey: true });
+type ProviderPreferences = z.infer<typeof ProviderPreferencesSchema>;
+type EndpointProviderConfig = z.infer<typeof ProviderConfigSchema>;
+
+const CREDENTIAL_REFS: Record<ProviderId, string> = {
+  'nvidia-nim': 'NVIDIA_API_KEY',
+  openrouter: 'OPENROUTER_API_KEY',
+  openai: 'OPENAI_API_KEY',
+  anthropic: 'ANTHROPIC_API_KEY',
+  custom: 'CUSTOM_API_KEY',
+};
+
+function publicError(error: unknown): string {
+  const message = error instanceof Error ? error.message : 'Unknown dsh failure';
+  return message.slice(0, 500);
+}
+
+function assertSecureEndpoint(config: EndpointProviderConfig): void {
+  const endpoint = new URL(config.baseUrl);
+  const local = ['localhost', '127.0.0.1', '::1'].includes(endpoint.hostname);
+  if (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && local)) {
+    throw new Error('Remote provider endpoints must use HTTPS; HTTP is allowed only on localhost.');
+  }
+}
+
+async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+  await rename(temporary, path);
+}
+
+function defaultPreferences(): ProviderPreferences {
+  const config = getDefaultProviderConfig();
+  return {
+    providerId: config.providerId,
+    baseUrl: config.baseUrl,
+    modelId: config.modelId,
+  };
+}
+
+export interface DshHealth {
+  connected: boolean;
+  endpoint: string;
+  error?: string;
+}
+
+/** Owns the SDK child process, selected route, and credential writes for this server. */
+export class DshRuntimeManager {
+  private preferences: ProviderPreferences | undefined;
+  private harness: DeepSeekHarness | undefined;
+  private queue: Promise<void> = Promise.resolve();
+
+  private serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(operation);
+    this.queue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  private async ensurePreferences(): Promise<ProviderPreferences> {
+    if (this.preferences) return this.preferences;
+    try {
+      const parsed = ProviderPreferencesSchema.safeParse(JSON.parse(await readFile(PREFERENCES_PATH, 'utf8')));
+      this.preferences = parsed.success ? parsed.data : defaultPreferences();
+    } catch {
+      this.preferences = defaultPreferences();
+    }
+    return this.preferences;
+  }
+
+  private async writeRuntimePatch(config: ProviderPreferences): Promise<void> {
+    const providers = Object.fromEntries(PROVIDER_PRESETS.map((preset) => {
+      const selected = preset.id === config.providerId;
+      return [preset.id, {
+        apiKeyEnv: CREDENTIAL_REFS[preset.id],
+        baseURL: selected ? config.baseUrl : preset.defaultBaseUrl,
+        models: selected
+          ? [{ id: config.modelId, name: config.modelId }]
+          : preset.id === 'custom'
+            ? []
+            : [{ id: preset.defaultModel, name: preset.defaultModel }],
+      }];
+    }));
+    const rows = [
+      { id: 'llm-pi-ai', disabled: true },
+      { id: 'agent-default-model', config: { provider: config.providerId, model: config.modelId } },
+      {
+        insert: [
+          {
+            id: 'vishwakarma-providers',
+            name: join(PROJECT_ROOT, 'plugins/vishwakarma-providers/src/index.ts'),
+            config: { providers },
+          },
+          {
+            id: 'vishwakarma-canvas',
+            name: join(PROJECT_ROOT, 'plugins/vishwakarma-canvas/src/index.ts'),
+            config: { autoSelectSurface: true, defaultSurface: 'graph', summaryMaxChars: 1000 },
+          },
+          {
+            id: 'vishwakarma-context',
+            name: join(PROJECT_ROOT, 'plugins/vishwakarma-context/src/index.ts'),
+            config: { summaryMaxChars: 1000 },
+          },
+          {
+            id: 'vishwakarma-surfaces',
+            name: join(PROJECT_ROOT, 'plugins/vishwakarma-surfaces/src/index.ts'),
+            config: { defaultSurface: 'graph' },
+          },
+        ],
+      },
+    ];
+    await mkdir(DSH_HOME, { recursive: true });
+    await writeFile(RUNTIME_PATCH_PATH, stringify(rows), { mode: 0o600 });
+  }
+
+  private async getHarness(): Promise<DeepSeekHarness> {
+    if (this.harness) return this.harness;
+    const config = await this.ensurePreferences();
+    await this.writeRuntimePatch(config);
+    this.harness = new DeepSeekHarness({
+      dshBin: join(HARNESS_ROOT, 'apps/cli/lib/bin.js'),
+      dshHome: DSH_HOME,
+      processCwd: PROJECT_ROOT,
+      cwd: PROJECT_ROOT,
+      profile: 'sdk',
+      patches: [RUNTIME_PATCH_PATH],
+      provider: config.providerId,
+      model: config.modelId,
+      initializeTimeoutMs: 20_000,
+    });
+    return this.harness;
+  }
+
+  private async closeHarness(): Promise<void> {
+    const current = this.harness;
+    if (!current) return;
+    await current.close();
+    this.harness = undefined;
+  }
+
+  health(): Promise<DshHealth> {
+    return this.serialize(async () => {
+      try {
+        const harness = await this.getHarness();
+        await harness.start();
+        return { connected: true, endpoint: '/api/dsh' };
+      } catch (error) {
+        return { connected: false, endpoint: '/api/dsh', error: publicError(error) };
+      }
+    });
+  }
+
+  configure(input: unknown): Promise<{ synced: true; preferences: ProviderPreferences }> {
+    return this.serialize(async () => {
+      const config = ProviderConfigSchema.parse(input);
+      assertSecureEndpoint(config);
+      await mkdir(DSH_HOME, { recursive: true });
+      const ctx = new Context();
+      const fiber = ctx.plugin(LocalCredentialProvider, {
+        path: join(DSH_HOME, '.credentials.yaml'),
+        watch: false,
+      });
+      try {
+        await fiber;
+        if (config.apiKey.length > 0) {
+          await ctx.credentials.set(credentialRef(CREDENTIAL_REFS[config.providerId]), config.apiKey);
+        }
+      } finally {
+        await fiber.dispose();
+      }
+
+      const preferences = ProviderPreferencesSchema.parse(config);
+      await writeJsonAtomic(PREFERENCES_PATH, preferences);
+      await this.closeHarness();
+      this.preferences = preferences;
+      return { synced: true, preferences };
+    });
+  }
+
+  runPrompt(
+    input: unknown,
+    emit: (event: DshEvent) => void,
+  ): Promise<RunResult> {
+    return this.serialize(async () => {
+      const request = DshRunRequestSchema.parse(input);
+      const harness = await this.getHarness();
+      const toolNames = new Map<string, string>();
+      const result = await harness.run(request.prompt, {
+        sessionId: request.sessionId,
+        onNotification: (notification: HarnessNotification) => {
+          for (const event of projectNotification(notification, toolNames)) emit(event);
+        },
+      });
+      emit({
+        type: 'run_complete',
+        sessionId: result.sessionId,
+        finalResponse: result.finalResponse,
+        finishReason: result.finishReason,
+      });
+      return result;
+    });
+  }
+
+  close(): Promise<void> {
+    return this.serialize(() => this.closeHarness());
+  }
+}
+
+export const dshRuntime = new DshRuntimeManager();

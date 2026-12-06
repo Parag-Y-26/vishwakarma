@@ -52,15 +52,27 @@ describe('provider preference persistence', () => {
       baseUrl: 'https://api.openai.com/v1',
       modelId: 'gpt-4.1',
       apiKey: 'sk-sensitive-value',
+      unlimitedSvg: {
+        enabled: true,
+        endpoint: 'http://127.0.0.1:8000/v1',
+        apiKey: 'sk-unlimited-sensitive-value',
+        imageMode: 'diagram',
+      },
     });
 
     const raw = storage.getItem(storageKey);
     expect(raw).not.toContain('sk-sensitive-value');
+    expect(raw).not.toContain('sk-unlimited-sensitive-value');
     expect(raw).not.toContain('apiKey');
     expect(JSON.parse(raw ?? '{}')).toEqual({
       providerId: 'openai',
       baseUrl: 'https://api.openai.com/v1',
       modelId: 'gpt-4.1',
+      unlimitedSvg: {
+        enabled: true,
+        endpoint: 'http://127.0.0.1:8000/v1',
+        imageMode: 'diagram',
+      },
     });
   });
 

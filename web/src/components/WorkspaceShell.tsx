@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Send } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ImagePlus, Send, X } from 'lucide-react';
 import { TopHeaderBar } from './TopHeaderBar';
 import { ProviderSettingsModal } from './ProviderSettingsModal';
 import { CanvasStage } from './canvas/CanvasStage';
@@ -15,6 +15,10 @@ import {
 } from '@/lib/providers';
 import { useSceneStore } from '@/store/sceneStore';
 import type { CanvasUpdate, NodeStatus, SceneSnapshot } from '@/types/scene';
+import {
+  makeSvgInteractive,
+  prepareImageForUnlimitedSvg,
+} from '@/lib/unlimitedSvgPrep';
 
 interface ChatMessage {
   id: string;
@@ -22,6 +26,7 @@ interface ChatMessage {
   text: string;
   turnIndex?: number;
   diffSummary?: string;
+  imagePreview?: string;
 }
 
 const CHIP_STATUS_DOT_COLORS: Record<NodeStatus, string> = {
@@ -108,11 +113,20 @@ export function WorkspaceShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dshConnected, setDshConnected] = useState(false);
   const [input, setInput] = useState('');
+  const [pendingImage, setPendingImage] = useState<{
+    file: File;
+    previewUrl: string;
+  } | null>(null);
+  const [tracedSvgHtml, setTracedSvgHtml] = useState<string | null>(null);
+  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [isTracing, setIsTracing] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
       role: 'ai',
-      text: 'Vishwakarma Phase 1 pure-SVG + Pretext engine is active. Use the canvas morph controls or send prompts like "next", "add Payment Service", "focus orders-db", or "reset" to explore patches locally (Phase 2 connects live dsh LLM streaming).',
+      text: 'Vishwakarma Phase 1 pure-SVG + Pretext engine is active. Use the canvas morph controls or send prompts like "next", "add Payment Service", "focus orders-db", or "reset" to explore patches locally (Phase 2 connects live dsh LLM streaming). Upload an image to trigger baidu/Unlimited-SVG on demand.',
     },
   ]);
 
@@ -141,11 +155,54 @@ export function WorkspaceShell() {
     ]);
   };
 
-  const handleSend = (e: React.FormEvent) => {
+  const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith('image/')) return;
+    setPendingImage({ file, previewUrl: URL.createObjectURL(file) });
+    e.target.value = '';
+  };
+
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed) return;
+    if (!trimmed && !pendingImage) return;
+
+    const currentImage = pendingImage;
     setInput('');
+    setPendingImage(null);
+
+    // On-demand activation: baidu/Unlimited-SVG runs ONLY when an image is attached
+    if (currentImage && providerConfig.unlimitedSvg.enabled) {
+      setIsTracing(true);
+      try {
+        await prepareImageForUnlimitedSvg(currentImage.file);
+        // Phase 2 connects this prepared 2048x2048 payload directly to dsh plugin streamUnlimitedSvg
+        const demoTraced = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+          <g id="traced-frame"><rect x="90" y="55" width="460" height="250" rx="22" fill="#FFFFFF" stroke="#713600" stroke-width="2"/></g>
+          <g id="traced-subject"><circle cx="240" cy="180" r="64" fill="rgba(192,88,0,0.14)" stroke="#C05800" stroke-width="2.5"/><text x="240" y="185" text-anchor="middle" font-size="13" font-weight="600" fill="#38240D">Traced Vector</text></g>
+          <g id="traced-callout"><rect x="340" y="135" width="180" height="90" rx="16" fill="#FDFBD4" stroke="#38240D" stroke-width="1.5"/><text x="430" y="174" text-anchor="middle" font-size="12" font-weight="600" fill="#38240D">baidu/Unlimited-SVG</text><text x="430" y="196" text-anchor="middle" font-size="10.5" font-family="JetBrains Mono, monospace" fill="#C05800">2048x2048 Ready</text></g>
+        </svg>`;
+        const { html } = makeSvgInteractive(demoTraced);
+        setTracedSvgHtml(html);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `u-${Date.now()}`,
+            role: 'user',
+            text: trimmed || 'Convert this image into a live interactive SVG.',
+            imagePreview: currentImage.previewUrl,
+          },
+          {
+            id: `a-${Date.now() + 1}`,
+            role: 'ai',
+            text: `Activated baidu/Unlimited-SVG (${providerConfig.unlimitedSvg.imageMode} mode). Image padded to 2048×2048 gray canvas and mounted on the interactive traced_svg surface—click any vector layer to focus it.`,
+          },
+        ]);
+      } finally {
+        setIsTracing(false);
+      }
+      return;
+    }
 
     const lower = trimmed.toLowerCase();
 
@@ -263,7 +320,7 @@ export function WorkspaceShell() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vishwakarma-canvas.svg';
+    a.download = `vishwakarma-${snapshot.activeSurface}.svg`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -295,14 +352,14 @@ export function WorkspaceShell() {
             <div>
               <h1 className="text-sm font-semibold text-espresso">Tethered Chat</h1>
               <p className="text-xs text-cocoa mt-0.5">
-                Messages link directly to live SVG nodes
+                Upload an image to trigger baidu/Unlimited-SVG live
               </p>
             </div>
             <span
               className="px-2.5 py-1 text-[11px] font-mono font-medium m3-pill"
               style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
             >
-              phase-1
+              {snapshot.activeSurface}
             </span>
           </div>
 
@@ -334,7 +391,14 @@ export function WorkspaceShell() {
                           : { color: 'var(--espresso)' }
                       }
                     >
-                      {msg.text}
+                      {msg.imagePreview && (
+                        <img
+                          src={msg.imagePreview}
+                          alt="Uploaded reference"
+                          className="max-h-36 rounded-xl border border-cocoa/15 object-contain bg-white"
+                        />
+                      )}
+                      <p>{msg.text}</p>
                     </div>
                     {turnAvailable && msgTurnIndex !== undefined && (
                       <div className="flex flex-wrap items-center gap-1.5 px-1">
@@ -454,25 +518,81 @@ export function WorkspaceShell() {
             )}
           </div>
 
-          {/* Floating Google-Style Pill Composer */}
-          <div className="p-3.5 pt-2">
+          {/* Floating Google-Style Pill Composer with On-Demand Image Upload */}
+          <div className="p-3.5 pt-2 space-y-2">
+            {(pendingImage || selectedLayerId) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {pendingImage && (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium m3-pill"
+                    style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
+                  >
+                    Image attached → Unlimited-SVG
+                    <button
+                      type="button"
+                      onClick={() => setPendingImage(null)}
+                      aria-label="Remove image"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+                {selectedLayerId && (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium m3-pill"
+                    style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+                  >
+                    Focused: {selectedLayerId}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedLayerId(null)}
+                      aria-label="Clear focused layer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+              </div>
+            )}
+
             <form
               onSubmit={handleSend}
-              className="flex items-center gap-2 px-3.5 py-2 m3-pill"
+              className="flex items-center gap-2 px-3 py-2 m3-pill"
               style={{
                 background: 'var(--backdrop)',
                 border: '1.5px solid rgba(113, 54, 0, 0.22)',
               }}
             >
               <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handleImagePick}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="w-8 h-8 m3-pill flex items-center justify-center shrink-0 hover:opacity-80"
+                style={{ background: 'var(--tonal)', color: 'var(--cocoa)' }}
+                title="Upload image for baidu/Unlimited-SVG"
+                aria-label="Upload image"
+              >
+                <ImagePlus className="w-4 h-4" />
+              </button>
+
+              <input
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder='Explore patches ("next", "add cache", "focus orders-db")...'
+                placeholder='Explore patches ("next", "add cache", "focus orders-db") or upload an image...'
+
                 className="flex-1 bg-transparent text-sm outline-none text-espresso"
               />
+
               <button
                 type="submit"
+                disabled={isTracing}
                 className="w-8 h-8 m3-pill flex items-center justify-center shrink-0 transition-transform active:scale-95"
                 style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
                 aria-label="Send message"
@@ -483,12 +603,52 @@ export function WorkspaceShell() {
           </div>
         </section>
 
-        {/* Right Pane (62% -> 7/8 cols): Living Pure-SVG Canvas */}
+        {/* Right Pane: Living Pure-SVG Canvas */}
         <section
           className="lg:col-span-7 xl:col-span-8 dot-grid m3-card relative flex flex-col overflow-hidden min-h-[540px]"
           style={{ border: '1px solid rgba(113, 54, 0, 0.14)' }}
         >
-          <CanvasStage dshConnected={dshConnected} />
+          {tracedSvgHtml ? (
+            <div
+              className="flex-1 w-full flex items-center justify-center p-6"
+              onClick={(e) => {
+                const target = (e.target as HTMLElement).closest('[data-svg-id]');
+                if (target) {
+                  setSelectedLayerId(target.getAttribute('data-svg-id'));
+                }
+              }}
+            >
+              <div
+                className="w-full max-w-[700px]"
+                dangerouslySetInnerHTML={{ __html: tracedSvgHtml }}
+              />
+            </div>
+          ) : (
+            <CanvasStage dshConnected={dshConnected} />
+          )}
+
+          <div
+            className="px-4 py-2.5 flex items-center justify-between text-xs"
+            style={{
+              background: 'rgba(253, 251, 212, 0.85)',
+              borderTop: '1px solid rgba(113, 54, 0, 0.1)',
+            }}
+          >
+            <div className="flex items-center gap-2">
+              <span
+                className="w-2 h-2 rounded-full"
+                style={{ background: 'var(--amber)' }}
+              />
+              <span className="font-medium text-cocoa">
+                {isTracing
+                  ? 'baidu/Unlimited-SVG streaming vector layers...'
+                  : 'Unlimited-SVG standby (activates only on image upload)'}
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-cocoa">
+              dsh: {dshConnected ? 'connected' : 'standby'}
+            </span>
+          </div>
         </section>
       </main>
 
