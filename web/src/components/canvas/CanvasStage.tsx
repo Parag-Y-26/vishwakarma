@@ -52,16 +52,6 @@ export interface CanvasStageProps {
 
 const MORPH_STEP_INTERVAL_MS = 1450;
 const ZOOM_STEP_FACTOR = 1.25;
-const ALL_SURFACES: readonly SurfaceType[] = [
-  'graph',
-  'simulation',
-  'editorial',
-  'stepper',
-  'decision',
-  'wireframe',
-  'timeline',
-  'whiteboard',
-];
 
 /**
  * Computes a deterministic structural key over nodes, edges, groups, and active surface
@@ -312,16 +302,18 @@ export function CanvasStage({
       }
 
       if (
-        snapshot.activeSurface === 'graph' &&
         snapshot.selection.focusedNodeIds.length > 0 &&
         focusedKey !== lastFocusedKeyRef.current
       ) {
         const hasValidTarget = snapshot.selection.focusedNodeIds.some(
-          (id) => snapshot.layout.nodes[id] !== undefined,
+          (id) => (surfaceController.fitLayout.nodes[id] ?? snapshot.layout.nodes[id]) !== undefined,
         );
         if (hasValidTarget) {
           lastFocusedKeyRef.current = focusedKey;
-          viewport.flyTo(snapshot.selection.focusedNodeIds, snapshot.layout);
+          viewport.flyTo(
+            snapshot.selection.focusedNodeIds,
+            snapshot.activeSurface === 'graph' ? snapshot.layout : surfaceController.fitLayout,
+          );
         }
       } else if (snapshot.selection.focusedNodeIds.length === 0) {
         lastFocusedKeyRef.current = focusedKey;
@@ -435,10 +427,10 @@ export function CanvasStage({
   const primarySelectedId =
     snapshot.selection.selectedNodeIds[snapshot.selection.selectedNodeIds.length - 1] ?? null;
   const selectedNode = primarySelectedId ? snapshot.nodes[primarySelectedId] : undefined;
-  const selectedPositioned =
-    snapshot.activeSurface === 'graph' && primarySelectedId
-      ? snapshot.layout.nodes[primarySelectedId]
-      : undefined;
+  const selectedPositioned = primarySelectedId
+    ? (surfaceController.fitLayout.nodes[primarySelectedId] ??
+        snapshot.layout.nodes[primarySelectedId])
+    : undefined;
   const floatingBarPosition =
     selectedNode && selectedPositioned
       ? computeFloatingBarPosition({
@@ -574,46 +566,6 @@ export function CanvasStage({
         )}
 
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
-          {/* Interactive 8-Surface Carry-Over Switcher */}
-          <div
-            className="hidden md:flex items-center gap-1 px-2 py-1 m3-pill shadow-sm"
-            style={{
-              background: 'rgba(255, 255, 255, 0.94)',
-              border: '1px solid rgba(113, 54, 0, 0.16)',
-              backdropFilter: 'blur(8px)',
-            }}
-            role="group"
-            aria-label="Canvas surface selector"
-          >
-            {ALL_SURFACES.map((surface) => {
-              const active = snapshot.activeSurface === surface;
-              return (
-                <button
-                  key={surface}
-                  type="button"
-                  disabled={actionsDisabled}
-                  onClick={() => {
-                    if (active) return;
-                    applyCanvasUpdate({
-                      action: 'switch_surface',
-                      surface,
-                      reason: `Switched view to ${surface}`,
-                      carryOverIds: snapshot.nodeOrder,
-                    });
-                  }}
-                  className="px-2 py-0.5 text-[10.5px] font-medium m3-pill capitalize transition-colors"
-                  style={
-                    active
-                      ? { background: 'var(--espresso)', color: 'var(--cream)' }
-                      : { background: 'transparent', color: 'var(--cocoa)' }
-                  }
-                >
-                  {surface}
-                </button>
-              );
-            })}
-          </div>
-
           {snapshot.nodeOrder.length > 0 && onRunSubagentPass && (
             <div
               className="flex items-center gap-1 px-2 py-1 m3-pill shadow-sm"

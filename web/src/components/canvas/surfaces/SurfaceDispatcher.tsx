@@ -19,6 +19,7 @@ import {
   type WireframeLayoutVariant,
   type WireframeViewport,
 } from '@/engine/surfaces/wireframeEngine';
+import { computeSurfaceFitLayout } from '@/engine/surfaces/surfaceLayout';
 import { InkAnnotationLayer } from '@/components/canvas/primitives/InkAnnotationLayer';
 import { SvgEdgeLayer } from '@/components/canvas/primitives/SvgEdgeLayer';
 import { SvgNodeCard } from '@/components/canvas/primitives/SvgNodeCard';
@@ -32,16 +33,6 @@ import { WireframeHudControls, WireframeSvgLayer } from '@/components/canvas/sur
 import type { NodeStatus, SceneLayout, SceneSnapshot } from '@/types/scene';
 
 const DECISION_PLOT_BOX = { x: 48, y: 74, width: 420, height: 320 } as const;
-
-function makeSurfaceFitLayout(width: number, height: number, x = 0, y = 0): SceneLayout {
-  return {
-    nodes: {
-      __surface_bounds: { id: '__surface_bounds', x, y, width, height },
-    },
-    edges: [],
-    groups: {},
-  };
-}
 
 /**
  * Manages surface-local interactive controls (simulation sliders, stepper playback,
@@ -147,56 +138,33 @@ export function useSurfaceController(snapshot: SceneSnapshot) {
     [snapshot],
   );
 
-  const fitLayout: SceneLayout = useMemo(() => {
-    switch (snapshot.activeSurface) {
-      case 'graph':
-        return snapshot.layout;
-      case 'simulation': {
-        const count = simEvaluated.length;
-        const rows = Math.max(1, Math.ceil(count / 3));
-        const cols = Math.min(3, Math.max(1, count));
-        return makeSurfaceFitLayout(
-          Math.max(520, cols * 240 + 32),
-          Math.max(280, rows * 138 + 90),
-        );
-      }
-      case 'editorial':
-        return editorialLayout
-          ? makeSurfaceFitLayout(editorialLayout.width, editorialLayout.height)
-          : snapshot.layout;
-      case 'stepper': {
-        const cellsCount = stepperSpec?.frames[0]?.cells.length ?? 5;
-        const codeLen = stepperSpec?.codeLines.length ?? 8;
-        return makeSurfaceFitLayout(
-          Math.max(660, cellsCount * 102 + 56),
-          250 + codeLen * 22,
-        );
-      }
-      case 'decision':
-        return makeSurfaceFitLayout(720, 440);
-      case 'wireframe':
-        return wireframeScene
-          ? makeSurfaceFitLayout(wireframeScene.frameWidth + 40, wireframeScene.frameHeight + 60, -20, -34)
-          : snapshot.layout;
-      case 'timeline':
-        return timelineScene
-          ? makeSurfaceFitLayout(timelineScene.chartWidth + 24, timelineScene.chartHeight + 24)
-          : snapshot.layout;
-      case 'whiteboard':
-        return whiteboardScene
-          ? makeSurfaceFitLayout(whiteboardScene.width, whiteboardScene.height)
-          : snapshot.layout;
-    }
-  }, [
-    snapshot.activeSurface,
-    snapshot.layout,
-    simEvaluated.length,
-    editorialLayout,
-    stepperSpec,
-    wireframeScene,
-    timelineScene,
-    whiteboardScene,
-  ]);
+  const fitLayout: SceneLayout = useMemo(
+    () =>
+      computeSurfaceFitLayout({
+        snapshot,
+        simEvaluated,
+        editorialLayout,
+        stepperSpec,
+        stepperIndex,
+        decisionOptions: decisionEval?.options ?? [],
+        wireframeScene,
+        timelineScene,
+        timelineTasks,
+        whiteboardScene,
+      }),
+    [
+      snapshot,
+      simEvaluated,
+      editorialLayout,
+      stepperSpec,
+      stepperIndex,
+      decisionEval,
+      wireframeScene,
+      timelineScene,
+      timelineTasks,
+      whiteboardScene,
+    ],
+  );
 
   return {
     fitLayout,

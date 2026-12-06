@@ -52,6 +52,7 @@
 - [x] Implement **Wireframe** renderer (`roughjs` sketchy mobile/web UI blocks + clickable layout swaps)
 - [x] Implement **Timeline** renderer (`elkjs` / Gantt dependency bars + click-to-toggle status + automatic downstream risk propagation)
 - [x] Implement **Whiteboard** renderer (`roughjs` + `perfect-freehand` live ink callouts + step-by-step tutor overlay)
+- [x] Polish Phase 3 UI: tuck 8-surface switcher into `TopHeaderBar` popover dropdown and anchor `FloatingActionBar` on all 8 surfaces
 
 ## Phase 4 — Session Time-Travel, Forking, Creator Mode & Export
 - [ ] Wire turn diff pills (`+2 nodes · 1 edge`) to `dsh` `packages/session/` replay for instant canvas time-travel

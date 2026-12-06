@@ -879,6 +879,17 @@ export function WorkspaceShell() {
         turnLabel={`Turn ${activeTurnIndex}/${maxTurnIndex}`}
         providerConfig={providerConfig}
         dshConnected={dshConnected}
+        surfaceSwitchDisabled={isSending || isTracing}
+        onSelectSurface={(surface) => {
+          setSurfaceOverride(null);
+          if (surface === snapshot.activeSurface) return;
+          applyCanvasUpdate({
+            action: 'switch_surface',
+            surface,
+            reason: `Switched view to ${surface}`,
+            carryOverIds: snapshot.nodeOrder,
+          });
+        }}
         onOpenProviders={() => setSettingsOpen(true)}
         onExportSvg={handleExportSvg}
       />

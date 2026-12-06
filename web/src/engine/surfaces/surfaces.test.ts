@@ -11,6 +11,7 @@ import {
   nextMilestoneStatus,
 } from './timelineEngine';
 import { buildWhiteboardFreehandPath, buildWhiteboardScene } from './whiteboardEngine';
+import { computeSurfaceFitLayout } from './surfaceLayout';
 
 describe('simulationEngine (mathjs capacity evaluator)', () => {
   it('evaluates node formulas safely with mathjs and flags overloaded components', () => {
@@ -150,6 +151,54 @@ describe('stepperEngine, decisionEngine, wireframeEngine, timelineEngine, whiteb
       [75, 18, 0.45],
     ]);
     expect(path.startsWith('M ')).toBe(true);
+  });
+
+  it('exposes per-node PositionedNode bounding boxes across non-graph surfaces for FloatingActionBar anchoring', () => {
+    const simSnap = createEmptySceneSnapshot('simulation');
+    simSnap.nodes = {
+      gw: { id: 'gw', label: 'Gateway', kind: 'gateway', status: 'active' },
+    };
+    simSnap.nodeOrder = ['gw'];
+
+    const simSpec = buildSimulationSpec(simSnap);
+    const simEval = evaluateSimulation(simSpec, {});
+    const simLayout = computeSurfaceFitLayout({
+      snapshot: simSnap,
+      simEvaluated: simEval,
+      editorialLayout: null,
+      stepperSpec: null,
+      stepperIndex: 0,
+      decisionOptions: [],
+      wireframeScene: null,
+      timelineScene: null,
+      timelineTasks: [],
+      whiteboardScene: null,
+    });
+    expect(simLayout.nodes.__surface_bounds).toBeDefined();
+    expect(simLayout.nodes.gw).toMatchObject({ id: 'gw', width: 216, height: 114 });
+
+    const decSnap = createEmptySceneSnapshot('decision');
+    const decSpec = buildDecisionSpec(decSnap);
+    const decEval = evaluateDecisionMatrix({
+      spec: decSpec,
+      weightsOverride: {},
+      plotBox: { x: 48, y: 74, width: 420, height: 320 },
+    });
+    const firstOptId = decEval.options[0].id;
+    const decLayout = computeSurfaceFitLayout({
+      snapshot: decSnap,
+      simEvaluated: [],
+      editorialLayout: null,
+      stepperSpec: null,
+      stepperIndex: 0,
+      decisionOptions: decEval.options,
+      wireframeScene: null,
+      timelineScene: null,
+      timelineTasks: [],
+      whiteboardScene: null,
+    });
+    expect(decLayout.nodes[firstOptId]).toBeDefined();
+    expect(decLayout.nodes[firstOptId].width).toBe(40);
   });
 });
 
