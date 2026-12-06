@@ -25,6 +25,14 @@
 - [~] Hook a Cordis `waterfall` listener into `packages/context/` + `packages/compaction/` to strip old raw patch JSON and inject one compact canonical Scene Graph summary (~250 tokens) per turn
 - [~] Stream Cordis lifecycle events (`tool_start`, `subagent_spawn`, `deliverable_patch`) over `packages/sdk/` to animate live AI telemetry on the SVG canvas
 
+## On-Demand `baidu/Unlimited-SVG` Image-to-SVG System
+- [x] Install `dompurify` and `@types/dompurify` in `web/`
+- [x] Create server-side proxy (`web/src/app/api/unlimited-svg/route.ts`) and health check (`web/src/app/api/unlimited-svg/health/route.ts`) routes
+- [x] Add **Test Connection** pill button and live status pill to `baidu/Unlimited-SVG` settings in `web/src/components/ProviderSettingsModal.tsx`
+- [x] Add `extractProgressiveSvg`, `DOMPurify` sanitization, and compact `layerManifest` (max 60 layers) in `web/src/lib/unlimitedSvgPrep.ts`
+- [x] Wire strict on-demand gating, upload/paste/drop image triggers, 150ms throttled live SVG streaming, Cancel Trace pill, offline banner, and `Explain · Expand · Critique · Convert to Graph` handoff in `web/src/components/WorkspaceShell.tsx`
+- [x] Sync `plugins/vishwakarma-unlimited-svg/src/index.ts` (`activateOnImageOnly: true`, `buildLayerManifest`, deliverables vs context separation) and verify `pnpm typecheck`, `pnpm test`, and `pnpm build:web`
+
 ## Phase 3 — Bidirectional Tethering, Grounded Tools & All 8 Surfaces
 - [ ] Build inline `[Node Chips]` parser in chat messages with bidirectional hover pulsing and click-to-fly-to-node
 - [ ] Build floating Material 3 node action bar (`Explain · Expand · Critique · Ask`) and composer context pin (`Focused: <Node> ×`)

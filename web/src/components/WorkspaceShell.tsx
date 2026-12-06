@@ -1,7 +1,19 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ImagePlus, Send, X } from 'lucide-react';
+import {
+  AlertCircle,
+  GitBranch,
+  ImagePlus,
+  Layers,
+  MessageSquareText,
+  Send,
+  Settings,
+  Sparkles,
+  Square,
+  Wand2,
+  X,
+} from 'lucide-react';
 import { TopHeaderBar } from './TopHeaderBar';
 import { ProviderSettingsModal } from './ProviderSettingsModal';
 import { CanvasStage } from './canvas/CanvasStage';
@@ -16,9 +28,16 @@ import {
 import { useSceneStore } from '@/store/sceneStore';
 import type { CanvasUpdate, NodeStatus, SceneSnapshot } from '@/types/scene';
 import {
-  makeSvgInteractive,
   prepareImageForUnlimitedSvg,
+  type SvgLayerManifest,
 } from '@/lib/unlimitedSvgPrep';
+import {
+  UnlimitedSvgHttpError,
+  buildGraphUpdateFromManifest,
+  buildManifestReasoningPrompt,
+  streamUnlimitedSvgTrace,
+  type LayerReasoningAction,
+} from '@/lib/unlimitedSvgStream';
 
 interface ChatMessage {
   id: string;
@@ -117,18 +136,28 @@ export function WorkspaceShell() {
     file: File;
     previewUrl: string;
   } | null>(null);
+  const [surfaceOverride, setSurfaceOverride] = useState<'traced_svg' | null>(null);
   const [tracedSvgHtml, setTracedSvgHtml] = useState<string | null>(null);
+  const [layerManifest, setLayerManifest] = useState<SvgLayerManifest | null>(null);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
   const [isTracing, setIsTracing] = useState(false);
+  const [traceBytes, setTraceBytes] = useState(0);
+  const [traceLayerCount, setTraceLayerCount] = useState(0);
+  const [traceError, setTraceError] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [isSending, setIsSending] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sessionIdRef = useRef('');
+  const traceAbortRef = useRef<AbortController | null>(null);
+  const tracedContainerRef = useRef<HTMLDivElement | null>(null);
+  const objectUrlsRef = useRef<string[]>([]);
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
       role: 'ai',
-      text: 'Vishwakarma Phase 2 live dsh routing is ready when a provider is configured. Offline mode keeps the pure-SVG demo: try "next", "add Payment Service", "focus orders-db", or "reset". Upload an image to trigger baidu/Unlimited-SVG on demand.',
+      text: 'Vishwakarma Phase 2 live dsh routing is ready when a provider is configured. Offline mode keeps the pure-SVG demo: try "next", "add Payment Service", "focus orders-db", or "reset". Upload, paste, or drop an image to trigger baidu/Unlimited-SVG on demand.',
     },
   ]);
 
@@ -136,6 +165,31 @@ export function WorkspaceShell() {
     setProviderConfig(loadProviderConfig());
     checkDshHealth().then((status) => setDshConnected(status.connected));
   }, []);
+
+  useEffect(() => {
+    return () => {
+      traceAbortRef.current?.abort();
+      for (const url of objectUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+      objectUrlsRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    const container = tracedContainerRef.current;
+    if (!container) return;
+    const elements = container.querySelectorAll('[data-svg-id]');
+    elements.forEach((el) => {
+      if (selectedLayerId && el.getAttribute('data-svg-id') === selectedLayerId) {
+        el.setAttribute('data-svg-selected', 'true');
+      } else {
+        el.removeAttribute('data-svg-selected');
+      }
+    });
+  }, [selectedLayerId, tracedSvgHtml]);
+
+  const activeSurface = surfaceOverride ?? snapshot.activeSurface;
 
   const appendTurnMessages = (
     userText: string,
@@ -157,14 +211,188 @@ export function WorkspaceShell() {
     ]);
   };
 
+  const updateMessageText = (messageId: string, text: string) => {
+    setMessages((prev) =>
+      prev.map((message) => (message.id === messageId ? { ...message, text } : message)),
+    );
+  };
+
+  const runUnlimitedSvgTrace = async (
+    file: File,
+    previewUrl: string,
+    promptText: string,
+  ) => {
+    traceAbortRef.current?.abort();
+    const controller = new AbortController();
+    traceAbortRef.current = controller;
+
+    const now = Date.now();
+    const userMessageId = `u-svg-${now}`;
+    const assistantMessageId = `a-svg-${now + 1}`;
+    const displayPrompt =
+      promptText.trim() || 'Convert this image into a live interactive SVG.';
+
+    setSurfaceOverride('traced_svg');
+    setSelectedLayerId(null);
+    setLayerManifest(null);
+    setTracedSvgHtml(null);
+    setTraceError(null);
+    setTraceBytes(0);
+    setTraceLayerCount(0);
+    setIsTracing(true);
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: userMessageId,
+        role: 'user',
+        text: displayPrompt,
+        imagePreview: previewUrl,
+      },
+      {
+        id: assistantMessageId,
+        role: 'ai',
+        text: 'Preparing 2048×2048 #7F7F7F canvas for baidu/Unlimited-SVG…',
+      },
+    ]);
+
+    try {
+      const preparedImageDataUrl = await prepareImageForUnlimitedSvg(file);
+      if (controller.signal.aborted) return;
+
+      updateMessageText(
+        assistantMessageId,
+        `Streaming live SVG from baidu/Unlimited-SVG (${providerConfig.unlimitedSvg.imageMode} mode)…`,
+      );
+
+      const finalResult = await streamUnlimitedSvgTrace({
+        preparedImageDataUrl,
+        endpoint: providerConfig.unlimitedSvg.endpoint,
+        apiKey: providerConfig.unlimitedSvg.apiKey,
+        imageMode: providerConfig.unlimitedSvg.imageMode,
+        signal: controller.signal,
+        onProgress: (snap) => {
+          if (controller.signal.aborted) return;
+          setTraceBytes(snap.bytes);
+          if (snap.html) {
+            setTracedSvgHtml(snap.html);
+            setLayerManifest(snap.layerManifest);
+            setTraceLayerCount(snap.layerIds.length);
+          }
+        },
+      });
+
+      if (controller.signal.aborted) return;
+
+      setTraceBytes(finalResult.bytes);
+      if (finalResult.html) {
+        setTracedSvgHtml(finalResult.html);
+        setLayerManifest(finalResult.layerManifest);
+        setTraceLayerCount(finalResult.layerIds.length);
+        updateMessageText(
+          assistantMessageId,
+          `Traced ${finalResult.layerIds.length} interactive vector layers via baidu/Unlimited-SVG (${providerConfig.unlimitedSvg.imageMode} mode). Click any layer on the canvas to focus it.`,
+        );
+      } else {
+        setTraceError(
+          'Model finished without returning valid <svg> markup. Verify the endpoint serves baidu/Unlimited-SVG.',
+        );
+        updateMessageText(
+          assistantMessageId,
+          'Unlimited-SVG completed without valid <svg> output. Check Provider Settings.',
+        );
+      }
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) {
+        updateMessageText(
+          assistantMessageId,
+          'Trace cancelled. Any rendered SVG layers remain interactive on the canvas.',
+        );
+        return;
+      }
+
+      const offlineMessage =
+        error instanceof UnlimitedSvgHttpError && error.status === 503
+          ? 'Kaggle Unlimited-SVG tunnel is offline or unreachable. Run scripts/kaggle_unlimited_svg.py on Kaggle and test the URL in Provider Settings.'
+          : error instanceof Error
+            ? error.message
+            : 'Unable to stream SVG from Unlimited-SVG endpoint.';
+
+      setTraceError(offlineMessage);
+      updateMessageText(assistantMessageId, offlineMessage);
+    } finally {
+      if (traceAbortRef.current === controller) {
+        traceAbortRef.current = null;
+        setIsTracing(false);
+      }
+    }
+  };
+
+  const handleCancelTrace = () => {
+    traceAbortRef.current?.abort();
+  };
+
+  const handleImageFile = (file: File) => {
+    if (!file.type.startsWith('image/')) return;
+    const previewUrl = URL.createObjectURL(file);
+    objectUrlsRef.current.push(previewUrl);
+
+    if (providerConfig.unlimitedSvg.enabled) {
+      const promptText = input;
+      setInput('');
+      setPendingImage(null);
+      void runUnlimitedSvgTrace(file, previewUrl, promptText);
+      return;
+    }
+
+    setPendingImage({ file, previewUrl });
+  };
+
   const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !file.type.startsWith('image/')) return;
-    setPendingImage({ file, previewUrl: URL.createObjectURL(file) });
+    if (file) {
+      handleImageFile(file);
+    }
     e.target.value = '';
   };
 
-  const handleLiveSend = async (prompt: string) => {
+  const handleComposerPaste = (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imageItem = items.find((item) => item.type.startsWith('image/'));
+    const file = imageItem?.getAsFile() ??
+      Array.from(e.clipboardData?.files ?? []).find((f) => f.type.startsWith('image/'));
+    if (!file) return;
+    e.preventDefault();
+    handleImageFile(file);
+  };
+
+  const handleChatDragOver = (e: React.DragEvent) => {
+    if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!isDragOver) setIsDragOver(true);
+  };
+
+  const handleChatDragLeave = (e: React.DragEvent) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setIsDragOver(false);
+  };
+
+  const handleChatDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    const file = Array.from(e.dataTransfer.files).find((f) =>
+      f.type.startsWith('image/'),
+    );
+    if (file) {
+      handleImageFile(file);
+    }
+  };
+
+  const handleLiveSend = async (promptForLlm: string, displayUserText?: string) => {
     const now = Date.now();
     const assistantId = `a-live-${now}`;
     if (!sessionIdRef.current) {
@@ -174,25 +402,31 @@ export function WorkspaceShell() {
     setIsSending(true);
     setMessages((prev) => [
       ...prev,
-      { id: `u-live-${now}`, role: 'user', text: prompt },
+      { id: `u-live-${now}`, role: 'user', text: displayUserText ?? promptForLlm },
       { id: assistantId, role: 'ai', text: 'Thinking with dsh…' },
     ]);
 
     const updateAssistant = (text: string, complete = false) => {
       const state = useSceneStore.getState();
-      setMessages((prev) => prev.map((message) => message.id === assistantId
-        ? {
-            ...message,
-            text,
-            ...(complete && state.activeTurnIndex > 0 ? { turnIndex: state.activeTurnIndex } : {}),
-          }
-        : message));
+      setMessages((prev) =>
+        prev.map((message) =>
+          message.id === assistantId
+            ? {
+                ...message,
+                text,
+                ...(complete && state.activeTurnIndex > 0
+                  ? { turnIndex: state.activeTurnIndex }
+                  : {}),
+              }
+            : message,
+        ),
+      );
     };
 
     let latestText = '';
     let finalResponse = '';
     try {
-      for await (const event of streamDshPrompt({ prompt, sessionId })) {
+      for await (const event of streamDshPrompt({ prompt: promptForLlm, sessionId })) {
         if (event.type === 'run_complete') {
           finalResponse = event.finalResponse;
           continue;
@@ -202,6 +436,9 @@ export function WorkspaceShell() {
           latestText = event.text;
           updateAssistant(latestText || 'Canvas updated.');
           continue;
+        }
+        if (event.type === 'deliverable_patch') {
+          setSurfaceOverride(null);
         }
         useSceneStore.getState().ingestCordisEvent(event);
       }
@@ -214,9 +451,56 @@ export function WorkspaceShell() {
     }
   };
 
+  const handleLayerAction = async (action: LayerReasoningAction) => {
+    if (!selectedLayerId || isSending || isTracing) return;
+
+    const actionLabels: Record<LayerReasoningAction, string> = {
+      explain: `Explain layer "${selectedLayerId}"`,
+      expand: `Expand layer "${selectedLayerId}"`,
+      critique: `Critique layer "${selectedLayerId}"`,
+      convert_to_graph: `Convert traced SVG (focused: "${selectedLayerId}") to Graph`,
+    };
+    const displayText = actionLabels[action];
+
+    if (dshConnected) {
+      const llmPrompt = buildManifestReasoningPrompt({
+        action,
+        focusedLayerId: selectedLayerId,
+        layerManifest,
+      });
+      await handleLiveSend(llmPrompt, displayText);
+      return;
+    }
+
+    if (action === 'convert_to_graph') {
+      const patch = buildGraphUpdateFromManifest(layerManifest, selectedLayerId);
+      const res = applyCanvasUpdate(patch);
+      const nextTurn = useSceneStore.getState().activeTurnIndex;
+      setSurfaceOverride(null);
+      setSelectedLayerId(null);
+      appendTurnMessages(
+        displayText,
+        res.ok
+          ? `Converted compact SVG layer manifest (${layerManifest?.layers.length ?? 0} layers) into an interactive Graph focused on "${selectedLayerId}".`
+          : `Could not convert manifest: ${res.error}`,
+        res.ok ? nextTurn : undefined,
+        res.ok ? res.diffSummary : undefined,
+      );
+      return;
+    }
+
+    const layerEntry = layerManifest?.layers.find((l) => l.id === selectedLayerId);
+    const layerTag = layerEntry ? `<${layerEntry.tag}>` : 'vector';
+    const total = layerManifest?.layers.length ?? 0;
+    appendTurnMessages(
+      displayText,
+      `Prepared compact layer manifest for "${selectedLayerId}" (${layerTag}, ${total} manifest layers, viewBox ${layerManifest?.viewBox ?? 'auto'})—raw SVG stays off the LLM context. Connect a primary LLM in Provider Settings for live ${action} reasoning.`,
+    );
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSending) return;
+    if (isSending || isTracing) return;
     const trimmed = input.trim();
     if (!trimmed && !pendingImage) return;
 
@@ -225,39 +509,29 @@ export function WorkspaceShell() {
     setPendingImage(null);
 
     // On-demand activation: baidu/Unlimited-SVG runs ONLY when an image is attached
-    if (currentImage && providerConfig.unlimitedSvg.enabled) {
-      setIsTracing(true);
-      try {
-        await prepareImageForUnlimitedSvg(currentImage.file);
-        // Phase 2 connects this prepared 2048x2048 payload directly to dsh plugin streamUnlimitedSvg
-        const demoTraced = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
-          <g id="traced-frame"><rect x="90" y="55" width="460" height="250" rx="22" fill="#FFFFFF" stroke="#713600" stroke-width="2"/></g>
-          <g id="traced-subject"><circle cx="240" cy="180" r="64" fill="rgba(192,88,0,0.14)" stroke="#C05800" stroke-width="2.5"/><text x="240" y="185" text-anchor="middle" font-size="13" font-weight="600" fill="#38240D">Traced Vector</text></g>
-          <g id="traced-callout"><rect x="340" y="135" width="180" height="90" rx="16" fill="#FDFBD4" stroke="#38240D" stroke-width="1.5"/><text x="430" y="174" text-anchor="middle" font-size="12" font-weight="600" fill="#38240D">baidu/Unlimited-SVG</text><text x="430" y="196" text-anchor="middle" font-size="10.5" font-family="JetBrains Mono, monospace" fill="#C05800">2048x2048 Ready</text></g>
-        </svg>`;
-        const { html } = makeSvgInteractive(demoTraced);
-        setTracedSvgHtml(html);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `u-${Date.now()}`,
-            role: 'user',
-            text: trimmed || 'Convert this image into a live interactive SVG.',
-            imagePreview: currentImage.previewUrl,
-          },
-          {
-            id: `a-${Date.now() + 1}`,
-            role: 'ai',
-            text: `Activated baidu/Unlimited-SVG (${providerConfig.unlimitedSvg.imageMode} mode). Image padded to 2048×2048 gray canvas and mounted on the interactive traced_svg surface—click any vector layer to focus it.`,
-          },
-        ]);
-      } finally {
-        setIsTracing(false);
+    if (currentImage) {
+      if (providerConfig.unlimitedSvg.enabled) {
+        await runUnlimitedSvgTrace(currentImage.file, currentImage.previewUrl, trimmed);
+        return;
       }
+      appendTurnMessages(
+        trimmed || 'Attached image',
+        'baidu/Unlimited-SVG is currently disabled in Provider Settings. Enable it to trace images on demand.',
+      );
       return;
     }
 
+    // Strict on-demand gating: text-only messages bypass /api/unlimited-svg completely
     if (dshConnected && trimmed.length > 0) {
+      if (activeSurface === 'traced_svg' && (selectedLayerId || layerManifest)) {
+        const llmPrompt = buildManifestReasoningPrompt({
+          userText: trimmed,
+          focusedLayerId: selectedLayerId,
+          layerManifest,
+        });
+        await handleLiveSend(llmPrompt, trimmed);
+        return;
+      }
       await handleLiveSend(trimmed);
       return;
     }
@@ -265,6 +539,7 @@ export function WorkspaceShell() {
     const lower = trimmed.toLowerCase();
 
     if (lower === 'reset' || lower === 'restart') {
+      setSurfaceOverride(null);
       resetScene('graph');
       const res = applyCanvasUpdate(PHASE1_DEMO_STEPS[0].update);
       const nextTurn = useSceneStore.getState().activeTurnIndex;
@@ -286,6 +561,7 @@ export function WorkspaceShell() {
     if (lower.startsWith('add ')) {
       const nodeLabel = trimmed.slice(4).trim();
       if (nodeLabel.length > 0) {
+        setSurfaceOverride(null);
         const patch = buildLocalAddNodeUpdate(nodeLabel, useSceneStore.getState().snapshot);
         const res = applyCanvasUpdate(patch);
         const nextTurn = useSceneStore.getState().activeTurnIndex;
@@ -314,6 +590,7 @@ export function WorkspaceShell() {
         );
 
       if (match) {
+        setSurfaceOverride(null);
         const res = applyCanvasUpdate({
           action: 'patch_scene',
           ops: [{ op: 'focus', nodeIds: [match.id] }],
@@ -330,9 +607,20 @@ export function WorkspaceShell() {
       }
     }
 
+    if (activeSurface === 'traced_svg' && selectedLayerId) {
+      const layerEntry = layerManifest?.layers.find((l) => l.id === selectedLayerId);
+      const layerTag = layerEntry ? `<${layerEntry.tag}>` : 'vector';
+      appendTurnMessages(
+        trimmed,
+        `Scoped to focused layer "${selectedLayerId}" (${layerTag}, ${layerManifest?.layers.length ?? 0} manifest layers). Connect a primary LLM in Provider Settings for live AI answers.`,
+      );
+      return;
+    }
+
     const storeState = useSceneStore.getState();
     const nextDemoIndex = storeState.history.length - 1;
     if (nextDemoIndex >= 0 && nextDemoIndex < PHASE1_DEMO_STEPS.length) {
+      setSurfaceOverride(null);
       const step = PHASE1_DEMO_STEPS[nextDemoIndex];
       const res = applyCanvasUpdate(step.update);
       const nextTurn = useSceneStore.getState().activeTurnIndex;
@@ -356,6 +644,9 @@ export function WorkspaceShell() {
     if (!svg || !(svg instanceof SVGSVGElement)) return;
 
     const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.querySelectorAll('[data-svg-selected]').forEach((el) => {
+      el.removeAttribute('data-svg-selected');
+    });
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
 
@@ -378,18 +669,19 @@ export function WorkspaceShell() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `vishwakarma-${snapshot.activeSurface}.svg`;
+    a.download = `vishwakarma-${activeSurface}.svg`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const maxTurnIndex = Math.max(0, history.length - 1);
   const selectedSet = new Set(snapshot.selection.selectedNodeIds);
+  const traceKb = (traceBytes / 1024).toFixed(1);
 
   return (
     <div className="min-h-screen flex flex-col">
       <TopHeaderBar
-        activeSurface={snapshot.activeSurface}
+        activeSurface={activeSurface}
         turnLabel={`Turn ${activeTurnIndex}/${maxTurnIndex}`}
         providerConfig={providerConfig}
         dshConnected={dshConnected}
@@ -400,9 +692,36 @@ export function WorkspaceShell() {
       <main className="flex-1 px-4 pb-4 pt-1 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[600px] lg:h-[calc(100vh-76px)]">
         {/* Left Pane (38% -> 4/5 cols): Tethered Chat */}
         <section
-          className="lg:col-span-5 xl:col-span-4 bg-white m3-card flex flex-col overflow-hidden min-h-[420px]"
-          style={{ border: '1px solid rgba(113, 54, 0, 0.09)' }}
+          onDragOver={handleChatDragOver}
+          onDragLeave={handleChatDragLeave}
+          onDrop={handleChatDrop}
+          className="relative lg:col-span-5 xl:col-span-4 bg-white m3-card flex flex-col overflow-hidden min-h-[420px]"
+          style={{
+            border: isDragOver
+              ? '2px dashed var(--amber)'
+              : '1px solid rgba(113, 54, 0, 0.09)',
+          }}
         >
+          {isDragOver && (
+            <div
+              className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2"
+              style={{ background: 'rgba(253, 251, 212, 0.92)' }}
+            >
+              <div
+                className="w-11 h-11 m3-pill flex items-center justify-center"
+                style={{ background: 'var(--amber)', color: 'var(--cream)' }}
+              >
+                <ImagePlus className="w-5 h-5" />
+              </div>
+              <p className="text-sm font-semibold text-espresso">
+                Drop image to trace live SVG
+              </p>
+              <p className="text-xs text-cocoa">
+                Activates baidu/Unlimited-SVG on demand
+              </p>
+            </div>
+          )}
+
           <div
             className="px-5 pt-4 pb-3 flex items-center justify-between"
             style={{ borderBottom: '1px solid rgba(113, 54, 0, 0.08)' }}
@@ -410,14 +729,14 @@ export function WorkspaceShell() {
             <div>
               <h1 className="text-sm font-semibold text-espresso">Tethered Chat</h1>
               <p className="text-xs text-cocoa mt-0.5">
-                Upload an image to trigger baidu/Unlimited-SVG live
+                Upload, paste, or drop an image to trace SVG live
               </p>
             </div>
             <span
               className="px-2.5 py-1 text-[11px] font-mono font-medium m3-pill"
               style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
             >
-              {snapshot.activeSurface}
+              {activeSurface}
             </span>
           </div>
 
@@ -462,7 +781,10 @@ export function WorkspaceShell() {
                       <div className="flex flex-wrap items-center gap-1.5 px-1">
                         <button
                           type="button"
-                          onClick={() => scrubToTurn(msgTurnIndex)}
+                          onClick={() => {
+                            setSurfaceOverride(null);
+                            scrubToTurn(msgTurnIndex);
+                          }}
                           className="px-2.5 py-0.5 text-[11px] font-mono font-semibold m3-pill transition-colors"
                           style={
                             isCurrentTurn
@@ -509,7 +831,10 @@ export function WorkspaceShell() {
                       <button
                         key={`chat-turn-${turnIdx}`}
                         type="button"
-                        onClick={() => scrubToTurn(turnIdx)}
+                        onClick={() => {
+                          setSurfaceOverride(null);
+                          scrubToTurn(turnIdx);
+                        }}
                         className="px-2 py-0.5 font-mono text-[10px] font-semibold m3-pill transition-colors"
                         style={
                           active
@@ -540,6 +865,7 @@ export function WorkspaceShell() {
                       onMouseEnter={() => hoverNode(node.id)}
                       onMouseLeave={() => hoverNode(null)}
                       onClick={() => {
+                        setSurfaceOverride(null);
                         selectNode(node.id, false);
                         focusNodes([node.id]);
                       }}
@@ -598,7 +924,11 @@ export function WorkspaceShell() {
                 {selectedLayerId && (
                   <span
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium m3-pill"
-                    style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+                    style={{
+                      background: 'var(--amber-soft)',
+                      color: 'var(--amber)',
+                      border: '1px solid rgba(192, 88, 0, 0.25)',
+                    }}
                   >
                     Focused: {selectedLayerId}
                     <button
@@ -615,6 +945,7 @@ export function WorkspaceShell() {
 
             <form
               onSubmit={handleSend}
+              onPaste={handleComposerPaste}
               className="flex items-center gap-2 px-3 py-2 m3-pill"
               style={{
                 background: 'var(--backdrop)',
@@ -643,17 +974,20 @@ export function WorkspaceShell() {
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder={dshConnected
-                  ? 'Ask dsh to build or morph a living canvas...'
-                  : 'Explore patches ("next", "add cache", "focus orders-db") or upload an image...'}
-
+                placeholder={
+                  selectedLayerId && activeSurface === 'traced_svg'
+                    ? `Ask primary LLM about "${selectedLayerId}" (manifest only)...`
+                    : dshConnected
+                      ? 'Ask dsh to build or morph a living canvas...'
+                      : 'Explore patches ("next", "add cache", "focus orders-db") or upload an image...'
+                }
                 className="flex-1 bg-transparent text-sm outline-none text-espresso"
               />
 
               <button
                 type="submit"
                 disabled={isTracing || isSending}
-                className="w-8 h-8 m3-pill flex items-center justify-center shrink-0 transition-transform active:scale-95"
+                className="w-8 h-8 m3-pill flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-50"
                 style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
                 aria-label="Send message"
               >
@@ -668,20 +1002,199 @@ export function WorkspaceShell() {
           className="lg:col-span-7 xl:col-span-8 dot-grid m3-card relative flex flex-col overflow-hidden min-h-[540px]"
           style={{ border: '1px solid rgba(113, 54, 0, 0.14)' }}
         >
-          {tracedSvgHtml ? (
-            <div
-              className="flex-1 w-full flex items-center justify-center p-6"
-              onClick={(e) => {
-                const target = (e.target as HTMLElement).closest('[data-svg-id]');
-                if (target) {
-                  setSelectedLayerId(target.getAttribute('data-svg-id'));
-                }
-              }}
-            >
+          {activeSurface === 'traced_svg' ? (
+            <div className="relative flex-1 w-full flex flex-col min-h-[540px]">
+              {/* Top HUD: Live Progress + Cancel Trace + Surface Switch */}
+              <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2">
+                <div
+                  className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 m3-pill shadow-sm"
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.94)',
+                    border: '1px solid rgba(113, 54, 0, 0.16)',
+                    backdropFilter: 'blur(8px)',
+                  }}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ background: isTracing ? 'var(--amber)' : '#16A34A' }}
+                  />
+                  <span className="font-mono text-[11px] font-medium text-espresso">
+                    {isTracing
+                      ? `Streaming SVG · ${traceKb} KB · ${traceLayerCount} layers`
+                      : `Traced SVG · ${traceKb} KB · ${traceLayerCount} layers`}
+                  </span>
+
+                  {isTracing && (
+                    <button
+                      type="button"
+                      onClick={handleCancelTrace}
+                      className="px-3 py-1 text-[11px] font-semibold m3-pill inline-flex items-center gap-1 transition-opacity hover:opacity-90"
+                      style={{ background: '#C05800', color: '#FDFBD4' }}
+                    >
+                      <Square className="w-2.5 h-2.5 fill-current" />
+                      <span>Cancel Trace</span>
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSurfaceOverride(null);
+                    setSelectedLayerId(null);
+                  }}
+                  className="pointer-events-auto px-3 py-1.5 text-[11px] font-medium m3-pill shadow-sm transition-opacity hover:opacity-90"
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.94)',
+                    color: 'var(--espresso)',
+                    border: '1px solid rgba(113, 54, 0, 0.16)',
+                  }}
+                >
+                  Back to Scene
+                </button>
+              </div>
+
+              {/* Non-blocking Chocolate Truffle Offline / Error Banner */}
+              {traceError && (
+                <div
+                  role="alert"
+                  className="mx-4 mt-16 z-10 p-3.5 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-sm"
+                  style={{
+                    background: '#FFFFFF',
+                    border: '1.5px solid var(--amber)',
+                    color: 'var(--espresso)',
+                  }}
+                >
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <AlertCircle className="w-4 h-4 text-amberInk shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-espresso">
+                        baidu/Unlimited-SVG Endpoint Unavailable
+                      </div>
+                      <p className="text-xs text-cocoa mt-0.5 leading-relaxed">
+                        {traceError}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setSettingsOpen(true)}
+                      className="px-3.5 py-1.5 text-xs font-semibold m3-pill inline-flex items-center gap-1.5 transition-opacity hover:opacity-90"
+                      style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                      <span>Open Provider Settings</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTraceError(null)}
+                      className="px-2.5 py-1.5 text-xs font-medium m3-pill"
+                      style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Interactive Sanitized SVG Canvas */}
               <div
-                className="w-full max-w-[700px]"
-                dangerouslySetInnerHTML={{ __html: tracedSvgHtml }}
-              />
+                className="flex-1 w-full flex items-center justify-center p-6 pt-16 pb-16 overflow-auto"
+                onClick={(e) => {
+                  const target = (e.target as HTMLElement).closest('[data-svg-id]');
+                  if (target) {
+                    setSelectedLayerId(target.getAttribute('data-svg-id'));
+                  } else {
+                    setSelectedLayerId(null);
+                  }
+                }}
+              >
+                {tracedSvgHtml ? (
+                  <div
+                    ref={tracedContainerRef}
+                    className="traced-svg-canvas w-full max-w-[720px] flex items-center justify-center"
+                    dangerouslySetInnerHTML={{ __html: tracedSvgHtml }}
+                  />
+                ) : (
+                  <div className="text-center space-y-2 max-w-sm">
+                    <div
+                      className="w-10 h-10 m3-pill mx-auto flex items-center justify-center"
+                      style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
+                    >
+                      <Layers className="w-5 h-5" />
+                    </div>
+                    <p className="text-sm font-semibold text-espresso">
+                      {isTracing
+                        ? 'Waiting for first SVG vector stroke…'
+                        : traceError
+                          ? 'Check your Kaggle Cloudflare Tunnel URL in Provider Settings.'
+                          : 'Upload, paste, or drop an image to render live SVG vectors.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Floating Trace -> Reason Action Toolbar (sends manifest + focusedLayerId only) */}
+              {selectedLayerId && !isTracing && (
+                <div className="pointer-events-none absolute bottom-4 left-3 right-3 z-10 flex justify-center">
+                  <div
+                    className="pointer-events-auto flex flex-wrap items-center gap-1.5 px-3 py-1.5 m3-pill shadow-md"
+                    style={{
+                      background: 'rgba(255, 255, 255, 0.96)',
+                      border: '1px solid rgba(113, 54, 0, 0.18)',
+                      backdropFilter: 'blur(8px)',
+                    }}
+                  >
+                    <span
+                      className="px-2 py-0.5 text-[11px] font-mono font-semibold m3-pill"
+                      style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
+                    >
+                      {selectedLayerId}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => void handleLayerAction('explain')}
+                      className="px-2.5 py-1 text-xs font-medium m3-pill inline-flex items-center gap-1 transition-colors hover:opacity-85 disabled:opacity-50"
+                      style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+                    >
+                      <MessageSquareText className="w-3 h-3 text-cocoa" />
+                      <span>Explain</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => void handleLayerAction('expand')}
+                      className="px-2.5 py-1 text-xs font-medium m3-pill inline-flex items-center gap-1 transition-colors hover:opacity-85 disabled:opacity-50"
+                      style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+                    >
+                      <Sparkles className="w-3 h-3 text-cocoa" />
+                      <span>Expand</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => void handleLayerAction('critique')}
+                      className="px-2.5 py-1 text-xs font-medium m3-pill inline-flex items-center gap-1 transition-colors hover:opacity-85 disabled:opacity-50"
+                      style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+                    >
+                      <Wand2 className="w-3 h-3 text-amberInk" />
+                      <span>Critique</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => void handleLayerAction('convert_to_graph')}
+                      className="px-3 py-1 text-xs font-semibold m3-pill inline-flex items-center gap-1 transition-opacity hover:opacity-90 disabled:opacity-50"
+                      style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
+                    >
+                      <GitBranch className="w-3 h-3" />
+                      <span>Convert to Graph</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <CanvasStage dshConnected={dshConnected} />
@@ -701,9 +1214,21 @@ export function WorkspaceShell() {
               />
               <span className="font-medium text-cocoa">
                 {isTracing
-                  ? 'baidu/Unlimited-SVG streaming vector layers...'
-                  : 'Unlimited-SVG standby (activates only on image upload)'}
+                  ? `Streaming SVG · ${traceKb} KB · ${traceLayerCount} layers`
+                  : tracedSvgHtml && activeSurface !== 'traced_svg'
+                    ? 'Unlimited-SVG standby ·'
+                    : 'Unlimited-SVG standby (activates only on image upload)'}
               </span>
+              {tracedSvgHtml && activeSurface !== 'traced_svg' && (
+                <button
+                  type="button"
+                  onClick={() => setSurfaceOverride('traced_svg')}
+                  className="px-2 py-0.5 text-[11px] font-medium m3-pill"
+                  style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
+                >
+                  View Traced SVG
+                </button>
+              )}
             </div>
             <span className="font-mono text-[11px] text-cocoa">
               dsh: {dshConnected ? 'connected' : 'standby'}

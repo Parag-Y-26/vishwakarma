@@ -86,12 +86,13 @@ vishwakarma/
 │   ├── vishwakarma-canvas/          # Phase 0 update_canvas zod contract; Phase 2 ctx.tools & deliverables wiring
 │   ├── vishwakarma-context/         # (Phase 2) Waterfall canonical scene injection + compaction hook
 │   ├── vishwakarma-subagents/       # (Phase 3) Parallel Critique & Declutter subagents
-│   └── vishwakarma-surfaces/        # (Phase 2) Per-surface SKILL.md + hot-swappable schema plugins
+│   ├── vishwakarma-surfaces/        # (Phase 2) Per-surface SKILL.md + hot-swappable schema plugins
+│   └── vishwakarma-unlimited-svg/   # On-demand image-to-SVG specialist (deliverables + compact manifest)
 ├── web/                             # Next.js + React + Chocolate Truffle Material 3 UI
-│   ├── vitest.config.mts            # Vitest node test runner configuration (42 tests across 5 suites)
+│   ├── vitest.config.mts            # Vitest node test runner configuration
 │   └── src/
-│       ├── app/                     # globals.css (Chocolate Truffle tokens), layout.tsx, page.tsx
-│       ├── lib/                     # dshClient.ts, providers.ts
+│       ├── app/                     # globals.css (Chocolate Truffle tokens), layout.tsx, page.tsx, api/unlimited-svg/
+│       ├── lib/                     # dshClient.ts, providers.ts, unlimitedSvgCore.ts, unlimitedSvgPrep.ts, unlimitedSvgStream.ts
 │       ├── types/                   # scene.ts (strict Zod + TS scene contracts) & scene.test.ts
 │       ├── engine/                  # pretextMeasurer.ts, layoutSolver.ts, demoPatches.ts, phase1Pipeline.test.ts (+ unit tests)
 │       │                            # (Phase 3-4: formulaRunner.ts, svgExporter.ts)

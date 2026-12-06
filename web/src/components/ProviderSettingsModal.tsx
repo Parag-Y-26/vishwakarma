@@ -1,13 +1,27 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { X, Check, Server, Image as ImageIcon } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Image as ImageIcon,
+  Loader2,
+  Server,
+  X,
+} from 'lucide-react';
 import {
   PROVIDER_PRESETS,
   type ProviderConfig,
   type ProviderId,
 } from '@/lib/providers';
 import { syncProviderToDsh } from '@/lib/dshClient';
+
+interface UnlimitedSvgHealthState {
+  ok: boolean;
+  models: string[];
+  error?: string;
+}
 
 interface ProviderSettingsModalProps {
   open: boolean;
@@ -25,15 +39,30 @@ export function ProviderSettingsModal({
   const [draft, setDraft] = useState<ProviderConfig>(config);
   const [saving, setSaving] = useState(false);
   const [syncWarning, setSyncWarning] = useState<string | null>(null);
+  const [testingSvg, setTestingSvg] = useState(false);
+  const [svgHealth, setSvgHealth] = useState<UnlimitedSvgHealthState | null>(null);
   const wasOpenRef = useRef(false);
+  const testAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       setDraft(config);
       setSyncWarning(null);
+      setSvgHealth(null);
+      setTestingSvg(false);
+    }
+    if (!open && wasOpenRef.current) {
+      testAbortRef.current?.abort();
+      testAbortRef.current = null;
     }
     wasOpenRef.current = open;
   }, [open, config]);
+
+  useEffect(() => {
+    return () => {
+      testAbortRef.current?.abort();
+    };
+  }, []);
 
   if (!open) return null;
 
@@ -51,12 +80,72 @@ export function ProviderSettingsModal({
     }));
   };
 
+  const handleTestUnlimitedSvg = async () => {
+    const endpoint = draft.unlimitedSvg.endpoint.trim();
+    if (!endpoint) {
+      setSvgHealth({
+        ok: false,
+        models: [],
+        error: 'Enter a vLLM / Cloudflare Tunnel URL first',
+      });
+      return;
+    }
+
+    testAbortRef.current?.abort();
+    const controller = new AbortController();
+    testAbortRef.current = controller;
+    setTestingSvg(true);
+    setSvgHealth(null);
+
+    try {
+      const res = await fetch('/api/unlimited-svg/health', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          endpoint,
+          ...(draft.unlimitedSvg.apiKey.trim()
+            ? { apiKey: draft.unlimitedSvg.apiKey.trim() }
+            : {}),
+        }),
+      });
+      const payload = (await res.json()) as UnlimitedSvgHealthState;
+      if (controller.signal.aborted) return;
+      setSvgHealth({
+        ok: Boolean(payload.ok),
+        models: Array.isArray(payload.models) ? payload.models : [],
+        ...(payload.error ? { error: payload.error } : {}),
+      });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setSvgHealth({
+        ok: false,
+        models: [],
+        error: error instanceof Error ? error.message : 'Health check failed',
+      });
+    } finally {
+      if (testAbortRef.current === controller) {
+        testAbortRef.current = null;
+        setTestingSvg(false);
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setSyncWarning(null);
-    const synced = await syncProviderToDsh(draft);
-    onSave(synced ? { ...draft, apiKey: '' } : draft);
+    const normalized: ProviderConfig = {
+      ...draft,
+      baseUrl: draft.baseUrl.trim(),
+      modelId: draft.modelId.trim(),
+      unlimitedSvg: {
+        ...draft.unlimitedSvg,
+        endpoint: draft.unlimitedSvg.endpoint.trim(),
+      },
+    };
+    const synced = await syncProviderToDsh(normalized);
+    onSave(synced ? { ...normalized, apiKey: '' } : normalized);
     setSaving(false);
 
     if (synced) {
@@ -64,9 +153,14 @@ export function ProviderSettingsModal({
       return;
     }
     setSyncWarning(
-      'dsh is offline. Preferences were saved on this device; the API key remains only in this tab and was not synced.',
+      'dsh is offline. Preferences (including Unlimited-SVG endpoint) were saved on this device; the API key remains only in this tab and was not synced.',
     );
   };
+
+  const connectedModel =
+    svgHealth?.models.find((m) => m.toLowerCase().includes('unlimited-svg')) ??
+    svgHealth?.models[0] ??
+    'baidu/Unlimited-SVG';
 
   return (
     <div
@@ -215,24 +309,78 @@ export function ProviderSettingsModal({
             </div>
 
             {draft.unlimitedSvg.enabled && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="space-y-2.5">
                 <div>
                   <label className="block text-[11px] font-medium text-cocoa mb-1">
                     vLLM / SGLang Endpoint
                   </label>
-                  <input
-                    type="url"
-                    value={draft.unlimitedSvg.endpoint}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        unlimitedSvg: { ...draft.unlimitedSvg, endpoint: e.target.value },
-                      })
-                    }
-                    className="w-full px-3 py-1.5 text-xs font-mono rounded-xl outline-none bg-white"
-                    style={{ border: '1px solid rgba(113, 54, 0, 0.18)', color: 'var(--espresso)' }}
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="url"
+                      placeholder="https://<id>.trycloudflare.com/v1"
+                      value={draft.unlimitedSvg.endpoint}
+                      onChange={(e) => {
+                        setSvgHealth(null);
+                        setDraft({
+                          ...draft,
+                          unlimitedSvg: { ...draft.unlimitedSvg, endpoint: e.target.value },
+                        });
+                      }}
+                      className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono rounded-xl outline-none bg-white"
+                      style={{ border: '1px solid rgba(113, 54, 0, 0.18)', color: 'var(--espresso)' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleTestUnlimitedSvg}
+                      disabled={testingSvg}
+                      className="px-3 py-1.5 text-[11px] font-semibold m3-pill shrink-0 inline-flex items-center gap-1.5 transition-opacity hover:opacity-90 disabled:opacity-60"
+                      style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
+                    >
+                      {testingSvg && <Loader2 className="w-3 h-3 animate-spin" />}
+                      <span>{testingSvg ? 'Testing…' : 'Test Connection'}</span>
+                    </button>
+                  </div>
                 </div>
+
+                {svgHealth && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      role="status"
+                      title={svgHealth.error}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium m3-pill"
+                      style={
+                        svgHealth.ok
+                          ? {
+                              background: 'rgba(22, 163, 74, 0.12)',
+                              color: '#15803D',
+                              border: '1px solid rgba(22, 163, 74, 0.28)',
+                            }
+                          : {
+                              background: 'var(--amber-soft)',
+                              color: 'var(--amber)',
+                              border: '1px solid rgba(192, 88, 0, 0.28)',
+                            }
+                      }
+                    >
+                      {svgHealth.ok ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {svgHealth.ok
+                          ? `Connected: ${connectedModel}`
+                          : 'Offline — run scripts/kaggle_unlimited_svg.py on Kaggle'}
+                      </span>
+                    </span>
+                    {!svgHealth.ok && svgHealth.error && (
+                      <span className="text-[11px] font-mono text-cocoa truncate max-w-full">
+                        {svgHealth.error}
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-[11px] font-medium text-cocoa mb-1">
                     Default Trace Mode

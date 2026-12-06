@@ -40,3 +40,17 @@ body {
 .m3-pill {
   border-radius: 9999px;
 }
+
+.traced-svg-canvas [data-svg-id] {
+  transition: filter 140ms ease, outline 140ms ease;
+}
+
+.traced-svg-canvas [data-svg-id]:hover {
+  filter: drop-shadow(0 0 3px rgba(113, 54, 0, 0.35));
+}
+
+.traced-svg-canvas [data-svg-id][data-svg-selected='true'] {
+  outline: 2.5px solid #C05800;
+  outline-offset: 3px;
+  filter: drop-shadow(0 0 5px rgba(192, 88, 0, 0.55));
+}

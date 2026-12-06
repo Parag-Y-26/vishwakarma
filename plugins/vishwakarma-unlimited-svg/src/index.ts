@@ -1,4 +1,19 @@
 import { z } from 'zod';
+import {
+  MAX_MANIFEST_LAYERS,
+  buildLayerManifest,
+  extractProgressiveSvg,
+  type SvgLayerManifest,
+  type SvgLayerSummary,
+} from '../../../web/src/lib/unlimitedSvgCore.ts';
+
+export {
+  MAX_MANIFEST_LAYERS,
+  buildLayerManifest,
+  extractProgressiveSvg,
+  type SvgLayerManifest,
+  type SvgLayerSummary,
+};
 
 /**
  * Vishwakarma Cordis Plugin for baidu/Unlimited-SVG
@@ -17,7 +32,7 @@ export const UnlimitedSvgConfigSchema = z.object({
   apiKey: z.string().optional(),
   diagramTemperature: z.number().min(0).max(1).default(0.1),
   photoTemperature: z.number().min(0).max(1).default(0.6),
-  maxTokens: z.number().int().positive().default(30000),
+  maxTokens: z.number().int().positive().default(16384),
 });
 
 export type UnlimitedSvgConfig = z.infer<typeof UnlimitedSvgConfigSchema>;
@@ -31,8 +46,84 @@ export interface ImageTurnPayload {
 
 export interface StreamSvgCallbacks {
   onToken: (chunk: string, accumulatedSvg: string) => void;
-  onComplete: (finalSvg: string) => void;
+  onComplete: (finalSvg: string, layerManifest: SvgLayerManifest) => void;
   onError: (err: Error) => void;
+}
+
+export interface UnlimitedSvgDeliverable {
+  id: string;
+  surface: 'traced_svg';
+  svg: string;
+  layerManifest: SvgLayerManifest;
+  imageMode: 'diagram' | 'photo';
+  createdAt: number;
+}
+
+export interface UnlimitedSvgContextSummary {
+  surface: 'traced_svg';
+  layerManifest: SvgLayerManifest;
+  deliverableId?: string;
+  focusedLayerId?: string | null;
+}
+
+export interface UnlimitedSvgPluginContext {
+  effect?: (fn: () => () => void) => void;
+  on?: (event: string, listener: (...args: unknown[]) => unknown) => () => void;
+  deliverables?: {
+    store?: (record: UnlimitedSvgDeliverable) => void;
+    set?: (key: string, value: unknown) => void;
+  };
+  context?: {
+    expose?: (key: string, value: unknown) => void;
+    setSummary?: (summary: UnlimitedSvgContextSummary) => void;
+  };
+}
+
+/**
+ * Persists full traced SVG in `deliverables` while exposing ONLY the compact
+ * `layerManifest` summary to LLM `context`.
+ */
+export function storeTracedSvgResult(
+  ctx: UnlimitedSvgPluginContext,
+  input: {
+    svg: string;
+    imageMode?: 'diagram' | 'photo';
+    deliverableId?: string;
+    focusedLayerId?: string | null;
+  },
+): {
+  deliverable: UnlimitedSvgDeliverable;
+  contextSummary: UnlimitedSvgContextSummary;
+} {
+  const finalSvg = extractProgressiveSvg(input.svg, true) || input.svg;
+  const layerManifest = buildLayerManifest(finalSvg);
+  const deliverableId =
+    input.deliverableId ?? `traced-svg-${Date.now()}`;
+
+  const deliverable: UnlimitedSvgDeliverable = {
+    id: deliverableId,
+    surface: 'traced_svg',
+    svg: finalSvg,
+    layerManifest,
+    imageMode: input.imageMode ?? 'diagram',
+    createdAt: Date.now(),
+  };
+
+  const contextSummary: UnlimitedSvgContextSummary = {
+    surface: 'traced_svg',
+    layerManifest,
+    deliverableId,
+    ...(input.focusedLayerId !== undefined
+      ? { focusedLayerId: input.focusedLayerId }
+      : {}),
+  };
+
+  ctx.deliverables?.store?.(deliverable);
+  ctx.deliverables?.set?.(deliverableId, deliverable);
+  ctx.context?.setSummary?.(contextSummary);
+  ctx.context?.expose?.('unlimitedSvg', contextSummary);
+
+  return { deliverable, contextSummary };
 }
 
 /**
@@ -43,7 +134,7 @@ export async function streamUnlimitedSvg(
   config: UnlimitedSvgConfig,
   payload: ImageTurnPayload,
   callbacks: StreamSvgCallbacks,
-  signal?: AbortSignal
+  signal?: AbortSignal,
 ): Promise<void> {
   const temperature =
     payload.imageKind === 'diagram'
@@ -58,7 +149,7 @@ export async function streamUnlimitedSvg(
   }
 
   try {
-    const res = await fetch(`${config.endpoint.replace(/\/$/, '')}/chat/completions`, {
+    const res = await fetch(`${config.endpoint.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST',
       headers,
       signal,
@@ -85,87 +176,127 @@ export async function streamUnlimitedSvg(
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
+    let buffer = '';
     let raw = '';
 
-    while (true) {
+    const processLine = (line: string): boolean => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return false;
+      const data = trimmed.slice(5).trim();
+      if (!data) return false;
+      if (data === '[DONE]') return true;
+      try {
+        const parsed = JSON.parse(data) as {
+          choices?: Array<{ delta?: { content?: string } }>;
+        };
+        const delta = parsed?.choices?.[0]?.delta?.content ?? '';
+        if (delta) {
+          raw += delta;
+          callbacks.onToken(delta, extractProgressiveSvg(raw));
+        }
+      } catch {
+        // Ignore partial SSE JSON frames
+      }
+      return false;
+    };
+
+    let doneStreaming = false;
+    while (!doneStreaming) {
       const { value, done } = await reader.read();
       if (done) break;
-      const chunk = decoder.decode(value, { stream: true });
-      for (const line of chunk.split('\n')) {
-        if (!line.startsWith('data: ')) continue;
-        const data = line.slice(6).trim();
-        if (data === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(data);
-          const delta: string = parsed?.choices?.[0]?.delta?.content ?? '';
-          if (delta) {
-            raw += delta;
-            callbacks.onToken(delta, extractProgressiveSvg(raw));
-          }
-        } catch {
-          // Ignore partial SSE JSON frames
+      buffer += decoder.decode(value, { stream: true });
+      let newlineIndex = buffer.indexOf('\n');
+      while (newlineIndex !== -1) {
+        const line = buffer.slice(0, newlineIndex);
+        buffer = buffer.slice(newlineIndex + 1);
+        if (processLine(line)) {
+          doneStreaming = true;
+          break;
         }
+        newlineIndex = buffer.indexOf('\n');
       }
     }
 
-    callbacks.onComplete(extractProgressiveSvg(raw, true));
+    buffer += decoder.decode();
+    if (buffer.trim() && !doneStreaming) {
+      for (const tail of buffer.split(/\r?\n/)) {
+        if (processLine(tail)) break;
+      }
+    }
+
+    const finalSvg = extractProgressiveSvg(raw, true);
+    callbacks.onComplete(finalSvg, buildLayerManifest(finalSvg));
   } catch (err) {
     callbacks.onError(err instanceof Error ? err : new Error(String(err)));
   }
 }
 
-/**
- * Extracts valid progressive <svg>...</svg> markup during streaming
- * so the frontend can paint vector strokes in real time.
- */
-export function extractProgressiveSvg(raw: string, complete = false): string {
-  const start = raw.indexOf('<svg');
-  if (start === -1) return '';
-  let body = raw.slice(start);
-  const end = body.indexOf('</svg>');
-  if (end !== -1) {
-    return body.slice(0, end + 6);
-  }
-  if (!complete) {
-    // Close any open SVG safely for live progressive preview
-    const lastClosedTag = body.lastIndexOf('>');
-    if (lastClosedTag > 0) {
-      body = body.slice(0, lastClosedTag + 1);
-    }
-    return `${body}</svg>`;
-  }
-  return `${body}</svg>`;
-}
-
 export const name = 'vishwakarma-unlimited-svg';
 
 export function apply(
-  ctx: {
-    effect?: (fn: () => () => void) => void;
-    on?: (event: string, listener: (...args: unknown[]) => unknown) => () => void;
-  },
-  rawConfig: Partial<UnlimitedSvgConfig> = {}
+  ctx: UnlimitedSvgPluginContext,
+  rawConfig: Partial<UnlimitedSvgConfig> = {},
 ) {
   const config = UnlimitedSvgConfigSchema.parse(rawConfig);
   if (!config.enabled) return;
 
   // Mount conditionally: activates ONLY when an incoming turn has an image attachment
   ctx.effect?.(() => {
-    const dispose = ctx.on?.('turn/before-llm', (turn: unknown) => {
-      const t = turn as { attachments?: Array<{ mimeType?: string }> };
+    const disposeTurn = ctx.on?.('turn/before-llm', (turn: unknown) => {
+      const t = turn as {
+        attachments?: Array<{ mimeType?: string }>;
+        layerManifest?: SvgLayerManifest;
+        focusedLayerId?: string | null;
+      };
       const hasImage = Boolean(
-        t?.attachments?.some((att) => att.mimeType?.startsWith('image/'))
+        t?.attachments?.some((att) => att.mimeType?.startsWith('image/')),
       );
       if (!hasImage) {
-        // Bypass completely on text-only turns
-        return;
+        // Bypass completely on text-only turns; expose only compact layerManifest if reasoning over traced_svg
+        if (t?.layerManifest) {
+          const summary: UnlimitedSvgContextSummary = {
+            surface: 'traced_svg',
+            layerManifest: t.layerManifest,
+            ...(t.focusedLayerId !== undefined
+              ? { focusedLayerId: t.focusedLayerId }
+              : {}),
+          };
+          ctx.context?.setSummary?.(summary);
+          ctx.context?.expose?.('unlimitedSvg', summary);
+        }
+        return undefined;
       }
+
+      if (!config.activateOnImageOnly) return undefined;
+
       // Route image attachment to streamUnlimitedSvg and emit surface: "traced_svg"
-      return { specialist: 'vishwakarma-unlimited-svg', model: config.model };
+      return {
+        specialist: 'vishwakarma-unlimited-svg',
+        activateOnImageOnly: config.activateOnImageOnly,
+        model: config.model,
+        surface: 'traced_svg' as const,
+      };
+    });
+
+    const disposeComplete = ctx.on?.('unlimited-svg/complete', (event: unknown) => {
+      const payload = event as {
+        svg?: string;
+        imageMode?: 'diagram' | 'photo';
+        deliverableId?: string;
+        focusedLayerId?: string | null;
+      };
+      if (!payload?.svg) return undefined;
+      return storeTracedSvgResult(ctx, {
+        svg: payload.svg,
+        imageMode: payload.imageMode,
+        deliverableId: payload.deliverableId,
+        focusedLayerId: payload.focusedLayerId,
+      });
     });
 
     return () => {
-      dispose?.();
+      disposeTurn?.();
+      disposeComplete?.();
     };
   });
 }

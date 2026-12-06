@@ -65,6 +65,15 @@ Vishwakarma V1 intentionally uses **no external SQL/NoSQL database**. Canonical 
   - `web/src/types/scene.ts` implements the full strict Zod contract (`CanvasUpdateSchema` with optional `payload: SurfacePayloadSchema` on `switch_surface`, plus `group_nodes` and `add_annotation` ops on `patch_scene`).
   - `plugins/vishwakarma-canvas/src/index.ts` will be synchronized with these extended ops and `ctx.tools` / `ctx.deliverables` wiring in Phase 2.
 
+### 3.4 On-Demand `baidu/Unlimited-SVG` Proxy & Health Routes
+- **`POST /api/unlimited-svg/health` (`web/src/app/api/unlimited-svg/health/route.ts`):**
+  - Validates `{ endpoint, apiKey? }` (`http://` / `https://`) via `HttpEndpointSchema`, fetches `${endpoint.replace(/\/+$/, '')}/models` with a `4000ms` timeout, and returns `{ ok, models, error? }`.
+- **`POST /api/unlimited-svg` (`web/src/app/api/unlimited-svg/route.ts`):**
+  - Validates `{ preparedImageDataUrl, endpoint, apiKey?, imageMode, model? }` via `zod`, forwards `request.signal` and stream cancellation to abort upstream Kaggle GPU generation immediately, posts `<image> SVG:` to `/chat/completions` (`temperature: 0.1` for `diagram`, `0.6` for `photo`, `max_tokens: 16384`), pipes SSE directly back to the browser (zero CORS), and returns `503` JSON when the tunnel is offline or unreachable.
+- **DOMPurify Sanitization & Compact Manifest (`web/src/lib/unlimitedSvgCore.ts`, `web/src/lib/unlimitedSvgPrep.ts`, `plugins/vishwakarma-unlimited-svg/src/index.ts`):**
+  - Sanitizes streamed SVG with `DOMPurify.sanitize(svgMarkup, { USE_PROFILES: { svg: true, svgFilters: true }, ADD_ATTR: ['data-svg-id', 'viewBox', 'preserveAspectRatio'] })`, stripping `<script>`, `<foreignObject>`, inline event handlers, and `javascript:` URIs.
+  - Tags top-level `<g>` and vector shapes with `data-svg-id`, returning `{ html, layerIds, layerManifest }` where `layerManifest` (`{ viewBox, layers: [{ id, tag }] }`, max 60 layers) keeps raw 15,000-token SVG strings out of the primary chat LLM context while storing full SVG in `deliverables`.
+
 ---
 
 ## 4. Auth, Credentials & Multi-Provider Gateway

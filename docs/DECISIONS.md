@@ -68,3 +68,12 @@ Chronological record of major technical decisions, rationale, and implications f
   4. **Pure-SVG Stage Separation (`SvgViewport.tsx`, `CanvasStage.tsx`, `WorkspaceShell.tsx`):** Render the `#FDFBD4` cream rect and `#713600` 20px `<pattern id="vishwakarma-dot-grid">` inside `#vishwakarma-canvas-svg` while keeping interactive Chocolate Truffle HUD overlays outside `<svg>` so `XMLSerializer` `.svg` exports stay clean and `<foreignObject>`-free.
   5. **Automated Verification Baseline:** Verified via `vitest` (`42` tests passing across `scene.test.ts`, `sceneStore.test.ts`, `pretextMeasurer.test.ts`, `layoutSolver.test.ts`, and `phase1Pipeline.test.ts` running `demoPatches.ts` `PHASE1_DEMO_STEPS`), `pnpm -r typecheck`, `pnpm --filter @vishwakarma/web build`, and SSR check.
 - **Why:** Prevents Next.js bundler/worker failures, guarantees identical Pretext bounding boxes across ELK and React SVG nodes, and locks in regression coverage before Phase 2 DeepSeek Harness integration.
+
+## ADR-010 — On-Demand `baidu/Unlimited-SVG` Proxy, DOMPurify Sanitization & Compact Layer Manifest
+- **Date:** 2026-12-06
+- **Status:** Accepted
+- **Decision:**
+  1. Proxy all Kaggle Cloudflare Tunnel (`https://<id>.trycloudflare.com/v1`) health checks (`/api/unlimited-svg/health`) and SSE traces (`/api/unlimited-svg`) through Next.js App Router Node routes with `zod` validation, `4s` health timeouts, `AbortSignal` forwarding, and `503` offline JSON responses.
+  2. Activate `baidu/Unlimited-SVG` strictly when the user uploads, pastes, or drops an image (when enabled), switching `activeSurface` to `'traced_svg'`, running `prepareImageForUnlimitedSvg` (`2048×2048` `#7F7F7F` gray padding + `#FFFFFF` alpha composite), and throttling progressive SVG DOM updates to ~`150ms`.
+  3. Sanitize every progressive/final SVG frame via `DOMPurify` (`USE_PROFILES: { svg: true, svgFilters: true }`), share DOM-free `extractProgressiveSvg` and `buildLayerManifest` (max `60` layers) between `web/src/lib/unlimitedSvgPrep.ts` and `plugins/vishwakarma-unlimited-svg/src/index.ts`, store full SVG in `deliverables`, and pass only `{ layerManifest, focusedLayerId }` to primary chat LLMs.
+- **Why:** Eliminates browser CORS blocks, cancels GPU generation immediately on client abort, protects the DOM against untrusted SVG scripts/foreignObjects, keeps text-only turns zero-overhead, and avoids stuffing 15,000-token SVG strings into primary chat LLM context windows.
