@@ -6,7 +6,7 @@ import { TopHeaderBar } from './TopHeaderBar';
 import { ProviderSettingsModal } from './ProviderSettingsModal';
 import { CanvasStage } from './canvas/CanvasStage';
 import { PHASE1_DEMO_STEPS } from '@/engine/demoPatches';
-import { checkDshHealth } from '@/lib/dshClient';
+import { checkDshHealth, streamDshPrompt } from '@/lib/dshClient';
 import {
   getDefaultProviderConfig,
   loadProviderConfig,
@@ -120,7 +120,9 @@ export function WorkspaceShell() {
   const [tracedSvgHtml, setTracedSvgHtml] = useState<string | null>(null);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
   const [isTracing, setIsTracing] = useState(false);
+  const [isSending, setIsSending] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sessionIdRef = useRef('');
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
