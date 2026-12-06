@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { X, Check, Server } from 'lucide-react';
+import { X, Check, Server, Image as ImageIcon } from 'lucide-react';
 import {
   PROVIDER_PRESETS,
   type ProviderConfig,
@@ -52,7 +52,7 @@ export function ProviderSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
       style={{ background: 'rgba(56, 36, 13, 0.35)', backdropFilter: 'blur(4px)' }}
     >
       <div
@@ -70,7 +70,7 @@ export function ProviderSettingsModal({
             <div>
               <h2 className="text-base font-semibold text-espresso">AI Provider Settings</h2>
               <p className="text-xs text-cocoa">
-                Synced to DeepSeek Harness credentials · Offline models parked for V2
+                Synced to DeepSeek Harness · Offline text LLMs parked for V2
               </p>
             </div>
           </div>
@@ -86,7 +86,7 @@ export function ProviderSettingsModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Provider Pills */}
+          {/* Primary Chat LLM Pills */}
           <div className="flex flex-wrap gap-1.5">
             {PROVIDER_PRESETS.map((preset) => {
               const selected = draft.providerId === preset.id;
@@ -108,7 +108,7 @@ export function ProviderSettingsModal({
             })}
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <div>
               <label className="block text-xs font-medium text-cocoa mb-1">Base URL</label>
               <input
@@ -125,40 +125,117 @@ export function ProviderSettingsModal({
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-cocoa mb-1">Model ID</label>
-              <input
-                type="text"
-                required
-                value={draft.modelId}
-                onChange={(e) => setDraft({ ...draft, modelId: e.target.value })}
-                className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
-                style={{
-                  background: 'var(--backdrop)',
-                  border: '1px solid rgba(113, 54, 0, 0.2)',
-                  color: 'var(--espresso)',
-                }}
-              />
-            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-cocoa mb-1">Model ID</label>
+                <input
+                  type="text"
+                  required
+                  value={draft.modelId}
+                  onChange={(e) => setDraft({ ...draft, modelId: e.target.value })}
+                  className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
+                  style={{
+                    background: 'var(--backdrop)',
+                    border: '1px solid rgba(113, 54, 0, 0.2)',
+                    color: 'var(--espresso)',
+                  }}
+                />
+              </div>
 
-            <div>
-              <label className="block text-xs font-medium text-cocoa mb-1">API Key</label>
-              <input
-                type="password"
-                value={draft.apiKey}
-                placeholder={activePreset.keyPlaceholder}
-                onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
-                className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
-                style={{
-                  background: 'var(--backdrop)',
-                  border: '1px solid rgba(113, 54, 0, 0.2)',
-                  color: 'var(--espresso)',
-                }}
-              />
+              <div>
+                <label className="block text-xs font-medium text-cocoa mb-1">API Key</label>
+                <input
+                  type="password"
+                  value={draft.apiKey}
+                  placeholder={activePreset.keyPlaceholder}
+                  onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
+                  className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
+                  style={{
+                    background: 'var(--backdrop)',
+                    border: '1px solid rgba(113, 54, 0, 0.2)',
+                    color: 'var(--espresso)',
+                  }}
+                />
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          {/* Default On-Demand baidu/Unlimited-SVG Specialist */}
+          <div
+            className="p-3.5 rounded-2xl space-y-2.5"
+            style={{ background: 'var(--tonal)', border: '1px solid rgba(113, 54, 0, 0.14)' }}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ImageIcon className="w-4 h-4 text-amberInk" />
+                <div>
+                  <div className="text-xs font-semibold text-espresso">
+                    baidu/Unlimited-SVG (On-Demand Image Specialist)
+                  </div>
+                  <div className="text-[11px] text-cocoa">
+                    Activates only when you upload an image in chat
+                  </div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.unlimitedSvg.enabled}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    unlimitedSvg: { ...draft.unlimitedSvg, enabled: e.target.checked },
+                  })
+                }
+                className="w-4 h-4 accent-[#C05800]"
+              />
+            </div>
+
+            {draft.unlimitedSvg.enabled && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-medium text-cocoa mb-1">
+                    vLLM / SGLang Endpoint
+                  </label>
+                  <input
+                    type="url"
+                    value={draft.unlimitedSvg.endpoint}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        unlimitedSvg: { ...draft.unlimitedSvg, endpoint: e.target.value },
+                      })
+                    }
+                    className="w-full px-3 py-1.5 text-xs font-mono rounded-xl outline-none bg-white"
+                    style={{ border: '1px solid rgba(113, 54, 0, 0.18)', color: 'var(--espresso)' }}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-cocoa mb-1">
+                    Default Trace Mode
+                  </label>
+                  <select
+                    value={draft.unlimitedSvg.imageMode}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        unlimitedSvg: {
+                          ...draft.unlimitedSvg,
+                          imageMode: e.target.value as 'diagram' | 'photo',
+                        },
+                      })
+                    }
+                    className="w-full px-3 py-1.5 text-xs rounded-xl outline-none bg-white"
+                    style={{ border: '1px solid rgba(113, 54, 0, 0.18)', color: 'var(--espresso)' }}
+                  >
+                    <option value="diagram">Diagram / CAD (Temp 0.1)</option>
+                    <option value="photo">Photo / Scene (Temp 0.6)</option>
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-1">
             <button
               type="button"
               onClick={onClose}

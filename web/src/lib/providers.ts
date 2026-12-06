@@ -8,11 +8,19 @@ export interface ProviderPreset {
   keyPlaceholder: string;
 }
 
+export interface UnlimitedSvgSettings {
+  enabled: boolean;
+  endpoint: string;
+  apiKey: string;
+  imageMode: 'diagram' | 'photo';
+}
+
 export interface ProviderConfig {
   providerId: ProviderId;
   baseUrl: string;
   apiKey: string;
   modelId: string;
+  unlimitedSvg: UnlimitedSvgSettings;
 }
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
@@ -62,6 +70,12 @@ export function getDefaultProviderConfig(): ProviderConfig {
     baseUrl: preset.defaultBaseUrl,
     apiKey: '',
     modelId: preset.defaultModel,
+    unlimitedSvg: {
+      enabled: true,
+      endpoint: 'http://127.0.0.1:8000/v1',
+      apiKey: '',
+      imageMode: 'diagram',
+    },
   };
 }
 
@@ -70,7 +84,16 @@ export function loadProviderConfig(): ProviderConfig {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return getDefaultProviderConfig();
-    return { ...getDefaultProviderConfig(), ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    const defaults = getDefaultProviderConfig();
+    return {
+      ...defaults,
+      ...parsed,
+      unlimitedSvg: {
+        ...defaults.unlimitedSvg,
+        ...(parsed.unlimitedSvg ?? {}),
+      },
+    };
   } catch {
     return getDefaultProviderConfig();
   }
