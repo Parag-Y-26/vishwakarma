@@ -82,17 +82,18 @@ vishwakarma/
 ├── scripts/setup-harness.sh         # Clones & builds pinned dsh into gitignored harness/
 ├── cordis.yml                       # Cordis plugin configuration
 ├── plugins/                         # Isolated Cordis plugins (safe from upstream dsh updates)
-│   ├── vishwakarma-providers/       # Phase 0 preset contract; Phase 2 NIM/OpenRouter/OpenAI/Anthropic/Custom adapters
-│   ├── vishwakarma-canvas/          # Phase 0 update_canvas zod contract; Phase 2 ctx.tools & deliverables wiring
-│   ├── vishwakarma-context/         # (Phase 2) Waterfall canonical scene injection + compaction hook
+│   ├── vishwakarma-providers/       # NIM, OpenRouter, OpenAI, Anthropic, Custom adapters + model discovery
+│   ├── vishwakarma-canvas/          # CanvasService, update_canvas tool, durable canvas/updated events & scene reducer
+│   ├── vishwakarma-context/         # SessionMessageProjection raw-patch compaction + agent/pre-step canonical summary
 │   ├── vishwakarma-subagents/       # (Phase 3) Parallel Critique & Declutter subagents
-│   ├── vishwakarma-surfaces/        # (Phase 2) Per-surface SKILL.md + hot-swappable schema plugins
+│   ├── vishwakarma-surfaces/        # 8 surface SKILL.md packs + hot-swappable SurfaceSkillController
 │   └── vishwakarma-unlimited-svg/   # On-demand image-to-SVG specialist (deliverables + compact manifest)
 ├── web/                             # Next.js + React + Chocolate Truffle Material 3 UI
 │   ├── vitest.config.mts            # Vitest node test runner configuration
 │   └── src/
-│       ├── app/                     # globals.css (Chocolate Truffle tokens), layout.tsx, page.tsx, api/unlimited-svg/
-│       ├── lib/                     # dshClient.ts, providers.ts, unlimitedSvgCore.ts, unlimitedSvgPrep.ts, unlimitedSvgStream.ts
+│       ├── app/                     # globals.css (Chocolate Truffle tokens), layout.tsx, page.tsx, api/dsh/*, api/unlimited-svg/*
+│       ├── lib/                     # dshClient.ts, dshEvents.ts, providers.ts, unlimitedSvgCore.ts, unlimitedSvgPrep.ts, unlimitedSvgStream.ts
+│       ├── server/                  # dshRuntime.ts, notifications.ts (+ unit & dsh SDK integration tests)
 │       ├── types/                   # scene.ts (strict Zod + TS scene contracts) & scene.test.ts
 │       ├── engine/                  # pretextMeasurer.ts, layoutSolver.ts, demoPatches.ts, phase1Pipeline.test.ts (+ unit tests)
 │       │                            # (Phase 3-4: formulaRunner.ts, svgExporter.ts)

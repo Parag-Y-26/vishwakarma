@@ -136,6 +136,11 @@ export class DshRuntimeManager {
             name: join(PROJECT_ROOT, 'plugins/vishwakarma-surfaces/src/index.ts'),
             config: { defaultSurface: 'graph' },
           },
+          {
+            id: 'vishwakarma-unlimited-svg',
+            name: join(PROJECT_ROOT, 'plugins/vishwakarma-unlimited-svg/src/index.ts'),
+            config: { enabled: true, activateOnImageOnly: true },
+          },
         ],
       },
     ];
@@ -164,8 +169,8 @@ export class DshRuntimeManager {
   private async closeHarness(): Promise<void> {
     const current = this.harness;
     if (!current) return;
-    await current.close();
     this.harness = undefined;
+    await current.close();
   }
 
   health(): Promise<DshHealth> {
@@ -207,27 +212,47 @@ export class DshRuntimeManager {
     });
   }
 
+  private abortReason(signal: AbortSignal): unknown {
+    return signal.reason !== undefined ? signal.reason : new Error('dsh run aborted');
+  }
+
   runPrompt(
     input: unknown,
     emit: (event: DshEvent) => void,
+    signal?: AbortSignal,
   ): Promise<RunResult> {
+    if (signal?.aborted) return Promise.reject(this.abortReason(signal));
     return this.serialize(async () => {
+      if (signal?.aborted) throw this.abortReason(signal);
       const request = DshRunRequestSchema.parse(input);
-      const harness = await this.getHarness();
-      const toolNames = new Map<string, string>();
-      const result = await harness.run(request.prompt, {
-        sessionId: request.sessionId,
-        onNotification: (notification: HarnessNotification) => {
-          for (const event of projectNotification(notification, toolNames)) emit(event);
-        },
-      });
-      emit({
-        type: 'run_complete',
-        sessionId: result.sessionId,
-        finalResponse: result.finalResponse,
-        finishReason: result.finishReason,
-      });
-      return result;
+      let aborted = false;
+      const onAbort = () => {
+        aborted = true;
+        void this.closeHarness().catch(() => undefined);
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      try {
+        const harness = await this.getHarness();
+        if (aborted || signal?.aborted) throw this.abortReason(signal!);
+        const toolNames = new Map<string, string>();
+        const result = await harness.run(request.prompt, {
+          sessionId: request.sessionId,
+          onNotification: (notification: HarnessNotification) => {
+            if (aborted || signal?.aborted) return;
+            for (const event of projectNotification(notification, toolNames)) emit(event);
+          },
+        });
+        if (aborted || signal?.aborted) throw this.abortReason(signal!);
+        emit({
+          type: 'run_complete',
+          sessionId: result.sessionId,
+          finalResponse: result.finalResponse,
+          finishReason: result.finishReason,
+        });
+        return result;
+      } finally {
+        signal?.removeEventListener('abort', onAbort);
+      }
     });
   }
 

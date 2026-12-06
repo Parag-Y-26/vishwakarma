@@ -1,0 +1,50 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { DshEvent } from '../lib/dshEvents';
+import { DshRuntimeManager } from './dshRuntime';
+
+describe('DshRuntimeManager cancellation', () => {
+  it('closes and discards the active harness when its run signal aborts', async () => {
+    const runtime = new DshRuntimeManager();
+    let rejectRun!: (error: Error) => void;
+    const run = vi.fn(() => new Promise<never>((_resolve, reject) => {
+      rejectRun = reject;
+    }));
+    const close = vi.fn(async () => {
+      rejectRun(new Error('runtime closed'));
+    });
+    Reflect.set(runtime, 'harness', { run, close });
+    const controller = new AbortController();
+    const events: DshEvent[] = [];
+
+    const pending = runtime.runPrompt(
+      { prompt: 'Hold this turn', sessionId: 'cancel-me' },
+      (event) => events.push(event),
+      controller.signal,
+    );
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    controller.abort();
+
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce(), { timeout: 1000 });
+    await expect(pending).rejects.toThrow('runtime closed');
+    expect(Reflect.get(runtime, 'harness')).toBeUndefined();
+    expect(events).toEqual([]);
+  });
+
+  it('does not start a run whose signal is already aborted', async () => {
+    const runtime = new DshRuntimeManager();
+    const run = vi.fn();
+    const close = vi.fn(async () => {});
+    Reflect.set(runtime, 'harness', { run, close });
+    const controller = new AbortController();
+    const reason = new Error('cancelled before admission');
+    controller.abort(reason);
+
+    await expect(runtime.runPrompt(
+      { prompt: 'Never start', sessionId: 'queued-cancel' },
+      vi.fn(),
+      controller.signal,
+    )).rejects.toBe(reason);
+    expect(run).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+  });
+});

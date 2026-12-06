@@ -90,7 +90,8 @@ export interface SceneStoreState {
 export interface SceneStoreActions {
   applyCanvasUpdate: (rawUpdate: unknown) => ApplyCanvasUpdateResult;
   setMeasuredAndLayout: (measured: Record<string, MeasuredText>, layout: SceneLayout) => void;
-  ingestCordisEvent: (event: CordisStreamEvent) => void;
+  ingestCordisEvent: (event: CordisStreamEvent) => ApplyCanvasUpdateResult | undefined;
+  clearTelemetry: () => void;
   scrubToTurn: (turnIndex: number) => void;
   selectNode: (nodeId: string | null, additive?: boolean) => void;
   hoverNode: (nodeId: string | null) => void;
@@ -703,8 +704,7 @@ export function createSceneStore(initialSurface: SurfaceType = 'graph') {
             draft.lastEventAt = eventTime;
           }),
         }));
-        get().applyCanvasUpdate(event.patch);
-        return;
+        return get().applyCanvasUpdate(event.patch);
       }
 
       set((state) => {
@@ -741,6 +741,22 @@ export function createSceneStore(initialSurface: SurfaceType = 'graph') {
         return {
           telemetry: nextTelemetry,
           lastError: nextError,
+        };
+      });
+      return undefined;
+    },
+
+    clearTelemetry: () => {
+      set((state) => {
+        if (state.telemetry.activeTool === null && state.telemetry.activeSubagents.length === 0) {
+          return state;
+        }
+        return {
+          telemetry: {
+            ...state.telemetry,
+            activeTool: null,
+            activeSubagents: [],
+          },
         };
       });
     },

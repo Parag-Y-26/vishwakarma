@@ -149,6 +149,7 @@ export function WorkspaceShell() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sessionIdRef = useRef('');
+  const liveAbortRef = useRef<AbortController | null>(null);
   const traceAbortRef = useRef<AbortController | null>(null);
   const tracedContainerRef = useRef<HTMLDivElement | null>(null);
   const objectUrlsRef = useRef<string[]>([]);
@@ -168,6 +169,7 @@ export function WorkspaceShell() {
 
   useEffect(() => {
     return () => {
+      liveAbortRef.current?.abort();
       traceAbortRef.current?.abort();
       for (const url of objectUrlsRef.current) {
         URL.revokeObjectURL(url);
@@ -392,7 +394,15 @@ export function WorkspaceShell() {
     }
   };
 
+  const handleCancelLive = () => {
+    liveAbortRef.current?.abort();
+  };
+
   const handleLiveSend = async (promptForLlm: string, displayUserText?: string) => {
+    liveAbortRef.current?.abort();
+    const controller = new AbortController();
+    liveAbortRef.current = controller;
+
     const now = Date.now();
     const assistantId = `a-live-${now}`;
     if (!sessionIdRef.current) {
@@ -406,7 +416,7 @@ export function WorkspaceShell() {
       { id: assistantId, role: 'ai', text: 'Thinking with dsh…' },
     ]);
 
-    const updateAssistant = (text: string, complete = false) => {
+    const updateAssistant = (text: string, complete = false, diffSummary?: string) => {
       const state = useSceneStore.getState();
       setMessages((prev) =>
         prev.map((message) =>
@@ -417,6 +427,7 @@ export function WorkspaceShell() {
                 ...(complete && state.activeTurnIndex > 0
                   ? { turnIndex: state.activeTurnIndex }
                   : {}),
+                ...(diffSummary ? { diffSummary } : {}),
               }
             : message,
         ),
@@ -425,8 +436,10 @@ export function WorkspaceShell() {
 
     let latestText = '';
     let finalResponse = '';
+    let latestDiffSummary: string | undefined;
     try {
-      for await (const event of streamDshPrompt({ prompt: promptForLlm, sessionId })) {
+      for await (const event of streamDshPrompt({ prompt: promptForLlm, sessionId }, controller.signal)) {
+        if (controller.signal.aborted) break;
         if (event.type === 'run_complete') {
           finalResponse = event.finalResponse;
           continue;
@@ -434,20 +447,42 @@ export function WorkspaceShell() {
         if (event.type === 'run_error') throw new Error(event.error);
         if (event.type === 'assistant_message') {
           latestText = event.text;
-          updateAssistant(latestText || 'Canvas updated.');
+          updateAssistant(latestText || 'Canvas updated.', false, latestDiffSummary);
           continue;
         }
         if (event.type === 'deliverable_patch') {
           setSurfaceOverride(null);
         }
-        useSceneStore.getState().ingestCordisEvent(event);
+        const patchResult = useSceneStore.getState().ingestCordisEvent(event);
+        if (patchResult?.ok) {
+          latestDiffSummary = patchResult.diffSummary;
+        }
+      }
+      if (controller.signal.aborted) {
+        updateAssistant(latestText || 'Turn cancelled.', true, latestDiffSummary);
+        return;
       }
       const response = finalResponse || latestText || 'Turn complete.';
-      updateAssistant(response, true);
+      updateAssistant(response, true, latestDiffSummary);
     } catch (error) {
-      updateAssistant(error instanceof Error ? error.message : 'dsh prompt failed', true);
+      if (
+        controller.signal.aborted ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) {
+        updateAssistant(latestText || 'Turn cancelled.', true, latestDiffSummary);
+        return;
+      }
+      updateAssistant(
+        error instanceof Error ? error.message : 'dsh prompt failed',
+        true,
+        latestDiffSummary,
+      );
     } finally {
-      setIsSending(false);
+      useSceneStore.getState().clearTelemetry();
+      if (liveAbortRef.current === controller) {
+        liveAbortRef.current = null;
+        setIsSending(false);
+      }
     }
   };
 
@@ -984,15 +1019,28 @@ export function WorkspaceShell() {
                 className="flex-1 bg-transparent text-sm outline-none text-espresso"
               />
 
-              <button
-                type="submit"
-                disabled={isTracing || isSending}
-                className="w-8 h-8 m3-pill flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-50"
-                style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
-                aria-label="Send message"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
+              {isSending ? (
+                <button
+                  type="button"
+                  onClick={handleCancelLive}
+                  className="w-8 h-8 m3-pill flex items-center justify-center shrink-0 transition-transform active:scale-95"
+                  style={{ background: '#C05800', color: 'var(--cream)' }}
+                  title="Stop live dsh turn"
+                  aria-label="Stop response"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={isTracing}
+                  className="w-8 h-8 m3-pill flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-50"
+                  style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
+                  aria-label="Send message"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              )}
             </form>
           </div>
         </section>

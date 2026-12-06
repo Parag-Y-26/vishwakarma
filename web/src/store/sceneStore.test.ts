@@ -360,6 +360,47 @@ describe('sceneStore', () => {
     expect(store.getState().lastError).toContain('Invalid CanvasUpdate');
   });
 
+  it('returns live deliverable diff summaries for turn pills', () => {
+    const result = store.getState().ingestCordisEvent({
+      type: 'deliverable_patch',
+      timestamp: 1400,
+      patch: {
+        action: 'patch_scene',
+        ops: [
+          { op: 'add_node', node: { id: 'api', label: 'API' } },
+          { op: 'add_node', node: { id: 'db', label: 'Database' } },
+          { op: 'add_edge', edge: { id: 'api-db', source: 'api', target: 'db' } },
+        ],
+      },
+    });
+
+    expect(result).toEqual({ ok: true, diffSummary: '+2 nodes · +1 edge' });
+    expect(store.getState().ingestCordisEvent({
+      type: 'tool_start',
+      toolName: 'update_canvas',
+      timestamp: 1500,
+    })).toBeUndefined();
+
+    const invalid = store.getState().ingestCordisEvent({
+      type: 'deliverable_patch',
+      timestamp: 1600,
+      patch: { action: 'patch_scene', ops: [{ op: 'add_node', node: { id: '', label: '' } }] },
+    });
+    expect(invalid?.ok).toBe(false);
+
+    store.getState().ingestCordisEvent({
+      type: 'subagent_spawn',
+      agentId: 'critic-1',
+      timestamp: 1700,
+    });
+    expect(store.getState().telemetry.activeTool).toBe('update_canvas');
+    expect(store.getState().telemetry.activeSubagents).toEqual(['critic-1']);
+
+    store.getState().clearTelemetry();
+    expect(store.getState().telemetry.activeTool).toBeNull();
+    expect(store.getState().telemetry.activeSubagents).toEqual([]);
+  });
+
   it('preserves measured/layout cache across scrubToTurn time-travel and handles selection/reset', () => {
     store.getState().applyCanvasUpdate({
       action: 'patch_scene',

@@ -281,6 +281,7 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
 
   const viewportRef = useRef<SvgViewportHandle | null>(null);
   const hasAutoBootstrappedRef = useRef(false);
+  const hasClearedDemoForDshRef = useRef(false);
   const hasInitialFitRef = useRef(false);
   const lastFocusedKeyRef = useRef('');
   const pipelineVersionRef = useRef(0);
@@ -307,7 +308,8 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
   }, [dshConnected]);
 
   useEffect(() => {
-    if (!dshConnected) return;
+    if (!dshConnected || hasClearedDemoForDshRef.current) return;
+    hasClearedDemoForDshRef.current = true;
     hasInitialFitRef.current = false;
     solvedTurnsRef.current.clear();
     lastResolvedSignatureRef.current = null;
@@ -687,6 +689,27 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
           </div>
         )}
       </div>
+
+      {/* Live dsh Empty Canvas Hint */}
+      {dshConnected && snapshot.nodeOrder.length === 0 && !isLayoutPending && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6">
+          <div
+            className="px-4 py-2.5 m3-card text-center max-w-sm shadow-sm"
+            style={{
+              background: 'rgba(255, 255, 255, 0.92)',
+              border: '1px solid rgba(113, 54, 0, 0.14)',
+              backdropFilter: 'blur(6px)',
+            }}
+          >
+            <p className="text-xs font-semibold text-espresso">
+              Connected to DeepSeek Harness
+            </p>
+            <p className="text-[11px] text-cocoa mt-0.5">
+              Ask in chat to draft a living canvas, or upload an image for Unlimited-SVG.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Non-fatal Error Banner */}
       {activeErrorMessage && (

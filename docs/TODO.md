@@ -19,14 +19,18 @@
 - [x] Verify 60fps spring morphing (`motion`) and full 4-stage pipeline in `web/src/components/canvas/CanvasStage.tsx` and `web/src/components/WorkspaceShell.tsx` using `web/src/engine/demoPatches.ts` (`PHASE1_DEMO_STEPS`) and `web/src/engine/phase1Pipeline.test.ts` (42 Vitest tests passing)
 
 ## Phase 2 — DeepSeek Harness Cordis Plugins & Auto-Surface Routing
-- [~] Build `plugins/vishwakarma-providers` (extends `packages/llm/`) supporting NVIDIA NIM, OpenRouter, OpenAI, Anthropic, and Custom Endpoints via Vercel AI SDK
-- [~] Build `plugins/vishwakarma-canvas` (mounts on `ctx.tools` & `ctx.deliverables`) registering the strict `zod`-validated `update_canvas` tool
-- [~] Package each canvas surface (`graph`, `simulation`, `editorial`, `stepper`, `decision`, `wireframe`, `timeline`, `whiteboard`) as a lightweight **`dsh` Skill (`packages/skill/`) + hot-swappable Cordis plugin** (`ctx.effect()`) so the router prompt stays lean
-- [~] Hook a Cordis `waterfall` listener into `packages/context/` + `packages/compaction/` to strip old raw patch JSON and inject one compact canonical Scene Graph summary (~250 tokens) per turn
-- [~] Stream Cordis lifecycle events (`tool_start`, `subagent_spawn`, `deliverable_patch`) over `packages/sdk/` to animate live AI telemetry on the SVG canvas
+- [x] Build `plugins/vishwakarma-providers` (extends `packages/llm/`) supporting NVIDIA NIM, OpenRouter, OpenAI, Anthropic, and Custom Endpoints via Vercel AI SDK
+- [x] Build `plugins/vishwakarma-canvas` (mounts `update_canvas` on `ctx.tools` and persists durable `canvas/updated` deliverables on `Session`) registering the strict `zod`-validated `update_canvas` tool
+- [x] Package each canvas surface (`graph`, `simulation`, `editorial`, `stepper`, `decision`, `wireframe`, `timeline`, `whiteboard`) as a lightweight **`dsh` Skill (`packages/skill/`) + hot-swappable Cordis plugin** (`ctx.effect()`) so the router prompt stays lean
+- [x] Hook `SessionMessageProjection` (`canvas/updated`) + Cordis `agent/pre-step` `waterfall` listener in `plugins/vishwakarma-context` to strip old raw patch JSON and inject one compact canonical Scene Graph summary (~250 tokens) per turn
+- [x] Stream Cordis lifecycle events (`tool_start`, `tool_end`, `subagent_spawn`, `subagent_done`, `deliverable_patch`) over `packages/sdk/` (`/api/dsh/run`) to animate live AI telemetry and turn diffs on the SVG canvas
 - [x] Fix project-root resolution in `web/src/server/dshRuntime.integration.test.ts` so the `dsh` SDK integration test runs against `harness/` instead of skipping
 - [x] Replace TypeScript constructor parameter properties in `plugins/vishwakarma-providers/src/adapter.ts` and `plugins/vishwakarma-surfaces/src/controller.ts` so Node strip-only TS loading activates them in `dsh`
 - [x] Switch `plugins/vishwakarma-context/src/index.ts` from mutating frozen `llm/stream` requests to `ctx.sessions.registerMessageProjection` on `canvas/updated`
+- [x] Fix strict input typing and projection coverage in `plugins/vishwakarma-canvas` (`index.test.ts`, `tool.test.ts`) and `plugins/vishwakarma-context` (`index.test.ts`), and add unit tests for `vishwakarma-providers` (`adapter`, `discovery`, `apply`) and `vishwakarma-surfaces` (`apply`)
+- [x] Wire `AbortSignal` cancellation and full 5-plugin patch insertion across `web/src/app/api/dsh/run/route.ts` and `web/src/server/dshRuntime.ts`, plus `checkDshHealth()` startup timeout in `web/src/lib/dshClient.ts`
+- [x] Return `ApplyCanvasUpdateResult` from `ingestCordisEvent` in `web/src/store/sceneStore.ts`, wire live `TurnDiffPill` summaries, prompt cancellation, and telemetry cleanup in `web/src/components/WorkspaceShell.tsx` and `CanvasStage.tsx`
+- [x] Verify multi-turn `dsh` SDK integration (API key auth, `switch_surface` skill hot-swap, `SessionMessageProjection` compaction) and add `notifications.test.ts`, `dshClient.test.ts`, and `/api/dsh/routes.test.ts`
 
 ## On-Demand `baidu/Unlimited-SVG` Image-to-SVG System
 - [x] Install `dompurify` and `@types/dompurify` in `web/`

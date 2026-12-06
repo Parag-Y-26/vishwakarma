@@ -30,40 +30,36 @@ Vishwakarma V1 intentionally uses **no external SQL/NoSQL database**. Canonical 
 - Store state maintains `{ snapshot, history, activeTurnIndex, lastError, telemetry }` (`CordisStreamEvent` covers `tool_start`, `tool_end`, `subagent_spawn`, `subagent_done`, `deliverable_patch`), supporting atomic `applyCanvasUpdate`, `setMeasuredAndLayout`, `ingestCordisEvent`, `scrubToTurn`, `selectNode`, `hoverNode`, `focusNodes`, and `resetScene`.
 - `web/src/engine/demoPatches.ts` exports `PHASE1_DEMO_STEPS` / `PHASE1_DEMO_SEQUENCE` (4-step interactive graph/annotation/cluster morph sequence) for local Phase 1 verification and `WorkspaceShell` / `CanvasStage` playback.
 
-### 2.3 Phase 0 Local Fallback (`web/src/lib/providers.ts`)
-- While `dsh` is in standby (`!dshConnected`), `saveProviderConfig()` stores `{ providerId, baseUrl, apiKey, modelId }` in `window.localStorage` under key `vishwakarma.provider.v1`.
-- **Phase 2 Transition Rule:** Once `dsh` `packages/credentials/` is active, `localStorage` must store non-secret display preferences only (`providerId`, `baseUrl`, `modelId`), never raw `apiKey` values.
+### 2.3 Browser Display Preferences & `dsh` Credentials (`web/src/lib/providers.ts`, `web/src/server/dshRuntime.ts`)
+- `saveProviderConfig()` persists **display preferences only** (`providerId`, `baseUrl`, `modelId`, `unlimitedSvg` settings without `apiKey`) in `window.localStorage` under key `vishwakarma.provider.v1`, scrubbing legacy stored `apiKey` fields on load.
+- Secret API keys stay strictly in tab memory until synced via `POST /api/dsh/provider` into `$DSH_HOME/.credentials.yaml` using `@deepseek-ai/dsh-credentials-local` (`LocalCredentialProvider`, `0600` file permissions).
 
 ---
 
 ## 3. APIs & Tool Contracts
 
-### 3.1 Frontend ↔ `dsh` HTTP Bridge (`web/src/lib/dshClient.ts`, Phase 0)
-- **Base URL:** `process.env.NEXT_PUBLIC_DSH_URL ?? 'http://127.0.0.1:3080'`
-- **`GET /api/health`** (`checkDshHealth()`):
-  - Timeout: `AbortSignal.timeout(2000)`.
-  - Response: HTTP `2xx` maps to `{ connected: true, endpoint }`; any failure or timeout degrades safely to `{ connected: false, endpoint }`.
-- **`POST /api/settings/provider`** (`syncProviderToDsh(config)`):
-  - Body: `ProviderConfig` (`{ providerId, baseUrl, apiKey, modelId }`).
-  - Returns `true` on `2xx`, `false` on network/server failure so the UI falls back cleanly while offline.
+### 3.1 Frontend ↔ `dsh` Next.js Server Bridge (`web/src/lib/dshClient.ts`, `web/src/app/api/dsh/*`)
+- **Base URL:** `process.env.NEXT_PUBLIC_DSH_URL ?? '/api/dsh'`
+- **`GET /api/dsh/health`** (`checkDshHealth()`):
+  - Timeout: `AbortSignal.timeout(22_000)` (accommodating `DeepSeekHarness` `initializeTimeoutMs: 20_000` cold start).
+  - Response: HTTP `2xx` maps to `{ connected: true, endpoint: '/api/dsh' }`; any failure or timeout degrades safely to `{ connected: false, endpoint, error? }`.
+- **`POST /api/dsh/provider`** (`syncProviderToDsh(config)`):
+  - Body: `{ providerId, baseUrl, apiKey, modelId }`, validated via `ProviderConfigSchema` + `assertSecureEndpoint` (HTTPS required for remote hosts; HTTP allowed only on `localhost`/`127.0.0.1`/`::1`).
+  - Persists credentials to `$DSH_HOME/.credentials.yaml`, stores non-secret preferences in `$DSH_HOME/provider.json`, resets the cached harness subprocess, and returns `{ synced: true, preferences }` (or `400` `{ synced: false, error }`).
+- **`POST /api/dsh/run`** (`streamDshPrompt({ prompt, sessionId }, signal)`):
+  - Streams `DshEvent` SSE frames (`assistant_message`, `tool_start`, `tool_end`, `subagent_spawn`, `subagent_done`, `deliverable_patch`, `run_complete`, `run_error`), supporting CRLF/LF SSE framing in `dshClient.ts`.
+  - Propagates both browser `AbortSignal` (`request.signal`) and stream `cancel()` to `DshRuntimeManager.runPrompt(..., signal)`, closing and discarding the active `DeepSeekHarness` subprocess cleanly.
 
-### 3.2 Streaming & Telemetry Channel (`dsh` `packages/sdk/`, Phase 2+)
-- Subscribes to Cordis event streams over JSON-RPC / WebSocket:
-  - Streamed assistant text tokens for `ChatPane`.
-  - Lifecycle telemetry (`tool_start`, `subagent_spawn`, `deliverable_patch`) driving canvas HUD pulses.
-  - Validated `update_canvas` payloads applied atomically to `sceneStore`.
-- **Bidirectional Canvas-to-`dsh` Sync (`rules.md` §6):** User canvas interactions (node edits, simulation slider changes, timeline milestone toggles) synchronize back to `sceneStore` and the active `dsh` session context before the next LLM turn.
+### 3.2 Streaming & Telemetry Channel (`web/src/server/dshRuntime.ts`, `web/src/server/notifications.ts`)
+- `DshRuntimeManager` launches `DeepSeekHarness` (`profile: 'sdk'`) with a generated `$DSH_HOME/vishwakarma.cordis.yml` inserting all five Vishwakarma plugins (`vishwakarma-providers`, `vishwakarma-canvas`, `vishwakarma-context`, `vishwakarma-surfaces`, `vishwakarma-unlimited-svg`).
+- `projectNotification()` translates SDK notifications (`subagent.started`, `subagent.finished`, `session.event` for `tool/call`, `tool/result`, `canvas/updated`, `assistant/message`) into `DshEvent` records validated by `DshEventSchema` (`web/src/lib/dshEvents.ts`).
+- `sceneStore.ingestCordisEvent()` updates live canvas telemetry (`activeTool`, `activeSubagents`), returns `ApplyCanvasUpdateResult` (`diffSummary`) for `TurnDiffPill` rendering in `WorkspaceShell.tsx`, and `clearTelemetry()` resets transient indicators when runs finish or abort.
+- **Bidirectional Canvas-to-`dsh` Sync (`rules.md` §6, Phase 3+):** Manual canvas interactions (node edits, simulation slider changes, timeline milestone toggles) will synchronize back to `dsh` session context in Phase 3–4.
 
-### 3.3 `update_canvas` Tool Contract (`plugins/vishwakarma-canvas/src/index.ts`)
-- **Phase 0 Implemented Schema (`CanvasUpdateSchema`):**
-  - `SurfaceTypeSchema`: `'graph' | 'simulation' | 'editorial' | 'stepper' | 'decision' | 'wireframe' | 'timeline' | 'whiteboard'`
-  - `SceneNodeSchema`: `{ id, label, subtitle?, kind (default 'default'), status ('normal' | 'active' | 'warning' | 'done', default 'normal') }`
-  - `SceneEdgeSchema`: `{ id, source, target, label? }`
-  - `action: 'switch_surface'`: `{ surface, reason, carryOverIds? }`
-  - `action: 'patch_scene'`: `ops` union of `add_node`, `update_node`, `remove_node`, `add_edge`, `focus`.
-- **Target & Frontend Phase 1 Contract ([architecture.md](./architecture.md) §4 & `web/src/types/scene.ts`):**
-  - `web/src/types/scene.ts` implements the full strict Zod contract (`CanvasUpdateSchema` with optional `payload: SurfacePayloadSchema` on `switch_surface`, plus `group_nodes` and `add_annotation` ops on `patch_scene`).
-  - `plugins/vishwakarma-canvas/src/index.ts` will be synchronized with these extended ops and `ctx.tools` / `ctx.deliverables` wiring in Phase 2.
+### 3.3 `update_canvas` Tool Contract (`plugins/vishwakarma-canvas/src/index.ts`, `tool.ts`, `tool-parameters.ts`)
+- **Implemented Phase 2 Contract:**
+  - `CanvasService` registers `update_canvas` (`environment: 'independent'`) on `ctx.tools`, reads `ctx.agents.turnBoundaryOf(session)` to require an open turn, reduces patches via `reduceCanvasUpdate()`, appends durable `'canvas/updated'` events (`deliverableId: canvas:<sessionId>:<seq>`), and emits `'canvas/surface-changed'` so `plugins/vishwakarma-surfaces` swaps the active `SKILL.md`.
+  - Validates full `CanvasUpdateSchema` (`web/src/types/scene.ts`): `switch_surface` across all 8 surfaces with optional `carryOverIds` + `payload`, and `patch_scene` (`add_node`, `update_node`, `remove_node`, `add_edge`, `group_nodes`, `add_annotation`, `focus`).
 
 ### 3.4 On-Demand `baidu/Unlimited-SVG` Proxy & Health Routes
 - **`POST /api/unlimited-svg/health` (`web/src/app/api/unlimited-svg/health/route.ts`):**
@@ -82,8 +78,8 @@ Vishwakarma V1 intentionally uses **no external SQL/NoSQL database**. Canonical 
 - **Provider Gateway (`plugins/vishwakarma-providers/src/index.ts`):**
   - `V1_PROVIDER_PRESETS` defines adapters for `nvidia-nim` (`openai-compatible`), `openrouter` (`openai-compatible`), `openai` (`openai`), `anthropic` (`anthropic`), and `custom` (`openai-compatible`).
   - All outbound model requests execute inside `dsh` (`packages/llm/`) rather than the browser, avoiding CORS failures and keeping credentials off client network traces.
-- **Known Phase 0 Gap (`ProviderSettingsModal.tsx`):**
-  - `ProviderSettingsModal` currently mounts unconditionally inside `WorkspaceShell.tsx` and initializes `useState<ProviderConfig>(config)` once on mount. When `WorkspaceShell` hydrates saved settings from `localStorage` inside `useEffect`, the modal's local `draft` state is not automatically refreshed until `config` is synced on open.
+- **Provider Settings Sync (`ProviderSettingsModal.tsx`):**
+  - `ProviderSettingsModal` refreshes `draft` from hydrated `config` whenever `open` transitions `false -> true` (via `wasOpenRef`) and clears API keys from browser state once synced to `dsh`.
 
 ---
 

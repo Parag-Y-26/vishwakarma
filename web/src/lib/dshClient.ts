@@ -16,11 +16,13 @@ export interface DshHealthStatus {
   error?: string;
 }
 
+const DSH_HEALTH_TIMEOUT_MS = 22_000;
+
 export async function checkDshHealth(): Promise<DshHealthStatus> {
   try {
     const res = await fetch(`${DSH_API_BASE}/health`, {
       method: 'GET',
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(DSH_HEALTH_TIMEOUT_MS),
     });
     const parsed = DshHealthSchema.safeParse(await res.json());
     if (!res.ok || !parsed.success) {
@@ -52,6 +54,18 @@ export async function syncProviderToDsh(config: ProviderConfig): Promise<boolean
   }
 }
 
+function parseSseFrame(frame: string): DshEvent | null {
+  const data = frame
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice(5).trimStart())
+    .join('\n');
+  if (!data) return null;
+  const parsed = DshEventSchema.safeParse(JSON.parse(data));
+  if (!parsed.success) throw new Error('Received an invalid dsh stream event');
+  return parsed.data;
+}
+
 async function* parseEventStream(
   body: ReadableStream<Uint8Array>,
 ): AsyncGenerator<DshEvent> {
@@ -63,27 +77,18 @@ async function* parseEventStream(
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     while (true) {
-      const boundary = buffer.indexOf('\n\n');
-      if (boundary < 0) break;
-      const frame = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
-      const data = frame.split(/\r?\n/)
-        .filter((line) => line.startsWith('data:'))
-        .map((line) => line.slice(5).trimStart())
-        .join('\n');
-      if (!data) continue;
-      const parsed = DshEventSchema.safeParse(JSON.parse(data));
-      if (!parsed.success) throw new Error('Received an invalid dsh stream event');
-      yield parsed.data;
+      const boundaryMatch = /\r?\n\r?\n/.exec(buffer);
+      if (!boundaryMatch) break;
+      const frame = buffer.slice(0, boundaryMatch.index);
+      buffer = buffer.slice(boundaryMatch.index + boundaryMatch[0].length);
+      const event = parseSseFrame(frame);
+      if (event) yield event;
     }
   }
   buffer += decoder.decode();
   if (buffer.trim()) {
-    const data = buffer.replace(/^data:\s*/gm, '').trim();
-    if (data) {
-      const parsed = DshEventSchema.parse(JSON.parse(data));
-      yield parsed;
-    }
+    const event = parseSseFrame(buffer);
+    if (event) yield event;
   }
 }
 
