@@ -228,6 +228,24 @@ export function SvgNodeCard({
         />
       )}
 
+      {/* Bidirectional hover pulse ring when hovered on canvas or from chat [Node Chips] */}
+      {hovered && (
+        <motion.rect
+          x={-7}
+          y={-7}
+          width={width + 14}
+          height={height + 14}
+          rx={CARD_RADIUS + 7}
+          fill="none"
+          stroke="#C05800"
+          strokeWidth={2}
+          initial={{ strokeOpacity: 0.35 }}
+          animate={{ strokeOpacity: [0.3, 0.9, 0.3] }}
+          transition={{ duration: 1.15, repeat: Infinity, ease: 'easeInOut' }}
+          pointerEvents="none"
+        />
+      )}
+
       {/* Soft espresso elevation shadow (pure SVG for clean standalone export) */}
       <rect
         x={0}

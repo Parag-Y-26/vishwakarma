@@ -82,6 +82,7 @@ export interface SceneStoreState {
   activeTurnIndex: number;
   lastError: string | null;
   telemetry: SceneTelemetry;
+  focusRequestCount: number;
 }
 
 /**
@@ -618,6 +619,7 @@ function createInitialStoreState(surface: SurfaceType = 'graph'): SceneStoreStat
       activeSubagents: [],
       lastEventAt: null,
     },
+    focusRequestCount: 0,
   };
 }
 
@@ -663,6 +665,10 @@ export function createSceneStore(initialSurface: SurfaceType = 'graph') {
           history: nextHistory,
           activeTurnIndex: nextHistory.length - 1,
           lastError: null,
+          focusRequestCount:
+            nextSnapshot.selection.focusedNodeIds.length > 0
+              ? state.focusRequestCount + 1
+              : state.focusRequestCount,
         };
       });
 
@@ -824,7 +830,13 @@ export function createSceneStore(initialSurface: SurfaceType = 'graph') {
         const nextSnapshot = produceSnapshotPatch(state.snapshot, (draft) => {
           draft.selection.focusedNodeIds = dedupeExistingNodeIds(draft, nodeIds);
         });
-        return { snapshot: nextSnapshot };
+        return {
+          snapshot: nextSnapshot,
+          focusRequestCount:
+            nextSnapshot.selection.focusedNodeIds.length > 0
+              ? state.focusRequestCount + 1
+              : state.focusRequestCount,
+        };
       });
     },
 

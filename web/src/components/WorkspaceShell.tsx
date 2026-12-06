@@ -16,9 +16,22 @@ import {
 } from 'lucide-react';
 import { TopHeaderBar } from './TopHeaderBar';
 import { ProviderSettingsModal } from './ProviderSettingsModal';
+import { NodeChip } from './chat/NodeChip';
 import { CanvasStage } from './canvas/CanvasStage';
 import { PHASE1_DEMO_STEPS } from '@/engine/demoPatches';
 import { checkDshHealth, streamDshPrompt } from '@/lib/dshClient';
+import {
+  buildCritiqueCanvasUpdate,
+  buildDeclutterCanvasUpdate,
+} from '@/lib/canvasSubagents';
+import {
+  buildFocusedNodePrompt,
+  buildNodeActionDisplayText,
+  buildNodeActionPrompt,
+  buildOfflineNodeActionResult,
+  parseInlineNodeChips,
+  type NodeActionKind,
+} from '@/lib/nodeChips';
 import {
   getDefaultProviderConfig,
   loadProviderConfig,
@@ -26,7 +39,7 @@ import {
   type ProviderConfig,
 } from '@/lib/providers';
 import { useSceneStore } from '@/store/sceneStore';
-import type { CanvasUpdate, NodeStatus, SceneSnapshot } from '@/types/scene';
+import type { CanvasUpdate, SceneNode, SceneSnapshot } from '@/types/scene';
 import {
   prepareImageForUnlimitedSvg,
   type SvgLayerManifest,
@@ -47,13 +60,6 @@ interface ChatMessage {
   diffSummary?: string;
   imagePreview?: string;
 }
-
-const CHIP_STATUS_DOT_COLORS: Record<NodeStatus, string> = {
-  normal: '#713600',
-  active: '#C05800',
-  warning: '#C05800',
-  done: '#38240D',
-};
 
 function slugifyNodeId(label: string, existingNodes: SceneSnapshot['nodes']): string {
   const base = label
@@ -148,6 +154,7 @@ export function WorkspaceShell() {
   const [isSending, setIsSending] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
   const sessionIdRef = useRef('');
   const liveAbortRef = useRef<AbortController | null>(null);
   const traceAbortRef = useRef<AbortController | null>(null);
@@ -533,6 +540,132 @@ export function WorkspaceShell() {
     );
   };
 
+  const handleFocusAndFlyToNode = (nodeId: string) => {
+    setSurfaceOverride(null);
+    selectNode(nodeId, false);
+    focusNodes([nodeId]);
+  };
+
+  const handleCanvasNodeAction = async (action: NodeActionKind, node: SceneNode) => {
+    if (isSending || isTracing) return;
+
+    if (action === 'ask') {
+      selectNode(node.id, false);
+      focusNodes([node.id]);
+      composerInputRef.current?.focus();
+      return;
+    }
+
+    const displayText = buildNodeActionDisplayText(action, node);
+    const currentSnapshot = useSceneStore.getState().snapshot;
+
+    if (dshConnected) {
+      const llmPrompt = buildNodeActionPrompt(action, node, currentSnapshot);
+      await handleLiveSend(llmPrompt, displayText);
+      return;
+    }
+
+    const offline = buildOfflineNodeActionResult(action, node, currentSnapshot);
+    if (offline.update) {
+      const res = applyCanvasUpdate(offline.update);
+      const nextTurn = useSceneStore.getState().activeTurnIndex;
+      appendTurnMessages(
+        displayText,
+        res.ok ? offline.replyText : `Could not apply canvas update: ${res.error}`,
+        res.ok ? nextTurn : undefined,
+        res.ok ? res.diffSummary : undefined,
+      );
+      return;
+    }
+
+    appendTurnMessages(displayText, offline.replyText);
+  };
+
+  const handleRunSubagentPass = async (mode: 'critique' | 'declutter' | 'parallel') => {
+    if (isSending || isTracing) return;
+
+    const currentSnapshot = useSceneStore.getState().snapshot;
+    if (currentSnapshot.nodeOrder.length === 0) return;
+
+    const displayMap: Record<'critique' | 'declutter' | 'parallel', string> = {
+      critique: 'Run Critique Subagent pass on canvas',
+      declutter: 'Run Declutter Subagent to cluster crowded nodes',
+      parallel: 'Run parallel Critique + Declutter Subagents on canvas',
+    };
+    const displayText = displayMap[mode];
+
+    if (dshConnected) {
+      const promptMap: Record<'critique' | 'declutter' | 'parallel', string> = {
+        critique: 'Call `critique_canvas` to inspect the current scene via the Critique Subagent and draw burnt-amber warning circles on bottlenecks or risks. Summarize findings using [Node Label] chips.',
+        declutter: 'Call `declutter_canvas` to spawn the Declutter Subagent and organize ungrouped nodes into clean semantic clusters. Summarize the clusters using [Node Label] chips.',
+        parallel: 'Call `review_canvas_parallel` to spawn the Critique Subagent and Declutter Subagent concurrently, adding burnt-amber warning circles and clustering >12 nodes. Summarize changes with [Node Label] chips.',
+      };
+      await handleLiveSend(promptMap[mode], displayText);
+      return;
+    }
+
+    const patches: CanvasUpdate[] = [];
+    const notes: string[] = [];
+
+    if (mode === 'declutter' || mode === 'parallel') {
+      const decluttered = buildDeclutterCanvasUpdate(currentSnapshot);
+      if (decluttered) {
+        patches.push(decluttered.update);
+        notes.push(decluttered.summary);
+      }
+    }
+    if (mode === 'critique' || mode === 'parallel') {
+      const critiqued = buildCritiqueCanvasUpdate(currentSnapshot);
+      if (critiqued) {
+        patches.push(critiqued.update);
+        notes.push(critiqued.summary);
+      }
+    }
+
+    if (patches.length === 0) {
+      appendTurnMessages(displayText, 'Canvas already looks concise — no extra clustering or warning callouts needed.');
+      return;
+    }
+
+    const combinedOps = patches.flatMap((patch) =>
+      patch.action === 'patch_scene' ? patch.ops : [],
+    );
+    const res = applyCanvasUpdate({ action: 'patch_scene', ops: combinedOps });
+    const nextTurn = useSceneStore.getState().activeTurnIndex;
+    appendTurnMessages(
+      displayText,
+      res.ok ? notes.join(' ') : `Could not apply subagent patch: ${res.error}`,
+      res.ok ? nextTurn : undefined,
+      res.ok ? res.diffSummary : undefined,
+    );
+  };
+
+  const handleGroundedWorkflow = (kind: 'blueprint' | 'research') => {
+    if (isSending || isTracing) return;
+    if (kind === 'blueprint') {
+      if (dshConnected) {
+        void handleLiveSend(
+          'Call `codebase_to_blueprint` on `web/src` (using `fs` and `lsp` symbol references) to render our live repository architecture diagram and summarize key modules with [Node Label] chips.',
+          'Codebase → Living Blueprint (web/src)',
+        );
+      } else {
+        setInput('codebase_to_blueprint on web/src — connect a primary LLM in Provider Settings to run fs + lsp scanning.');
+        composerInputRef.current?.focus();
+      }
+      return;
+    }
+
+    if (dshConnected) {
+      setInput('Compare Redis Cluster vs Dragonfly vs PostgreSQL UNLOGGED tables with research_to_decision');
+      composerInputRef.current?.focus();
+    } else {
+      appendTurnMessages(
+        'Research → Decision Matrix',
+        'Live Research → Decision Matrix uses `dsh` (`ctx.web` + `ctx.mcpManager`) to fetch live sources and MCP data without fabricating scores. Connect a primary LLM & search route in Provider Settings to run `research_to_decision`.',
+      );
+    }
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSending || isTracing) return;
@@ -567,7 +700,14 @@ export function WorkspaceShell() {
         await handleLiveSend(llmPrompt, trimmed);
         return;
       }
-      await handleLiveSend(trimmed);
+      const promptForLlm = focusedCanvasNode
+        ? buildFocusedNodePrompt({
+            userText: trimmed,
+            focusedNode: focusedCanvasNode,
+            snapshot: useSceneStore.getState().snapshot,
+          })
+        : trimmed;
+      await handleLiveSend(promptForLlm, trimmed);
       return;
     }
 
@@ -668,9 +808,22 @@ export function WorkspaceShell() {
       return;
     }
 
+    if (focusedCanvasNode) {
+      const offline = buildOfflineNodeActionResult(
+        'explain',
+        focusedCanvasNode,
+        storeState.snapshot,
+      );
+      appendTurnMessages(
+        trimmed,
+        `Scoped to [${focusedCanvasNode.label}] (standby mode). ${offline.replyText}`,
+      );
+      return;
+    }
+
     appendTurnMessages(
       trimmed,
-      'All 4 Phase 1 demo patches are already loaded. Phase 2 connects live dsh LLM streaming—meanwhile try "add <service>", "focus <node>", "reset", or click any Turn pill and Node Chip below.',
+      'All 4 Phase 1 demo patches are already loaded. Connect a primary LLM for live streaming, click any [Node Chip] or canvas card for actions, or try "add <service>", "focus <node>", and "reset".',
     );
   };
 
@@ -711,6 +864,12 @@ export function WorkspaceShell() {
 
   const maxTurnIndex = Math.max(0, history.length - 1);
   const selectedSet = new Set(snapshot.selection.selectedNodeIds);
+  const primarySelectedNodeId =
+    snapshot.selection.selectedNodeIds[snapshot.selection.selectedNodeIds.length - 1] ?? null;
+  const focusedCanvasNode =
+    activeSurface !== 'traced_svg' && primarySelectedNodeId
+      ? snapshot.nodes[primarySelectedNodeId]
+      : undefined;
   const traceKb = (traceBytes / 1024).toFixed(1);
 
   return (
@@ -810,7 +969,28 @@ export function WorkspaceShell() {
                           className="max-h-36 rounded-xl border border-cocoa/15 object-contain bg-white"
                         />
                       )}
-                      <p>{msg.text}</p>
+                      <p className="whitespace-pre-wrap">
+                        {parseInlineNodeChips(msg.text, snapshot).map((segment, segIdx) => {
+                          if (segment.type === 'text') {
+                            return <span key={`txt-${msg.id}-${segIdx}`}>{segment.value}</span>;
+                          }
+                          const matchedNode = snapshot.nodes[segment.nodeId];
+                          return (
+                            <NodeChip
+                              key={`ichip-${msg.id}-${segment.nodeId}-${segIdx}`}
+                              inline
+                              nodeId={segment.nodeId}
+                              label={segment.label}
+                              status={matchedNode?.status}
+                              subtitle={matchedNode?.subtitle}
+                              selected={selectedSet.has(segment.nodeId)}
+                              hovered={snapshot.selection.hoveredNodeId === segment.nodeId}
+                              onHoverChange={hoverNode}
+                              onClick={handleFocusAndFlyToNode}
+                            />
+                          );
+                        })}
+                      </p>
                     </div>
                     {turnAvailable && msgTurnIndex !== undefined && (
                       <div className="flex flex-wrap items-center gap-1.5 px-1">
@@ -857,32 +1037,48 @@ export function WorkspaceShell() {
               <span className="font-medium text-cocoa truncate">
                 {snapshot.surfaceReason ?? 'Active scene entities'}
               </span>
-              {maxTurnIndex > 0 && (
-                <div className="flex items-center gap-1 shrink-0">
-                  {Array.from({ length: maxTurnIndex }, (_, idx) => {
-                    const turnIdx = idx + 1;
-                    const active = turnIdx === activeTurnIndex;
-                    return (
-                      <button
-                        key={`chat-turn-${turnIdx}`}
-                        type="button"
-                        onClick={() => {
-                          setSurfaceOverride(null);
-                          scrubToTurn(turnIdx);
-                        }}
-                        className="px-2 py-0.5 font-mono text-[10px] font-semibold m3-pill transition-colors"
-                        style={
-                          active
-                            ? { background: 'var(--espresso)', color: 'var(--cream)' }
-                            : { background: 'var(--tonal)', color: 'var(--cocoa)' }
-                        }
-                      >
-                        T{turnIdx}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleGroundedWorkflow('blueprint')}
+                  className="px-2 py-0.5 text-[10px] font-medium m3-pill transition-opacity hover:opacity-85"
+                  style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+                  title="Scan codebase via fs + lsp into Living Blueprint"
+                >
+                  Blueprint
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleGroundedWorkflow('research')}
+                  className="px-2 py-0.5 text-[10px] font-medium m3-pill transition-opacity hover:opacity-85"
+                  style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+                  title="Run web + mcp research into Decision Matrix"
+                >
+                  Research
+                </button>
+                {maxTurnIndex > 0 && Array.from({ length: maxTurnIndex }, (_, idx) => {
+                  const turnIdx = idx + 1;
+                  const active = turnIdx === activeTurnIndex;
+                  return (
+                    <button
+                      key={`chat-turn-${turnIdx}`}
+                      type="button"
+                      onClick={() => {
+                        setSurfaceOverride(null);
+                        scrubToTurn(turnIdx);
+                      }}
+                      className="px-2 py-0.5 font-mono text-[10px] font-semibold m3-pill transition-colors"
+                      style={
+                        active
+                          ? { background: 'var(--espresso)', color: 'var(--cream)' }
+                          : { background: 'var(--tonal)', color: 'var(--cocoa)' }
+                      }
+                    >
+                      T{turnIdx}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {snapshot.nodeOrder.length > 0 && (
@@ -890,47 +1086,18 @@ export function WorkspaceShell() {
                 {snapshot.nodeOrder.map((nodeId) => {
                   const node = snapshot.nodes[nodeId];
                   if (!node) return null;
-                  const isSelected = selectedSet.has(node.id);
-                  const isHovered = snapshot.selection.hoveredNodeId === node.id;
-
                   return (
-                    <button
+                    <NodeChip
                       key={`chip-${node.id}`}
-                      type="button"
-                      onMouseEnter={() => hoverNode(node.id)}
-                      onMouseLeave={() => hoverNode(null)}
-                      onClick={() => {
-                        setSurfaceOverride(null);
-                        selectNode(node.id, false);
-                        focusNodes([node.id]);
-                      }}
-                      className="px-2.5 py-1 text-[11px] font-medium m3-pill inline-flex items-center gap-1.5 transition-colors"
-                      style={
-                        isSelected
-                          ? { background: 'var(--espresso)', color: 'var(--cream)' }
-                          : isHovered
-                            ? {
-                                background: 'var(--amber-soft)',
-                                color: 'var(--espresso)',
-                                border: '1px solid var(--amber)',
-                              }
-                            : {
-                                background: 'var(--tonal)',
-                                color: 'var(--espresso)',
-                                border: '1px solid transparent',
-                              }
-                      }
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{
-                          background: isSelected
-                            ? 'var(--cream)'
-                            : CHIP_STATUS_DOT_COLORS[node.status],
-                        }}
-                      />
-                      <span className="truncate max-w-[140px]">{node.label}</span>
-                    </button>
+                      nodeId={node.id}
+                      label={node.label}
+                      status={node.status}
+                      subtitle={node.subtitle}
+                      selected={selectedSet.has(node.id)}
+                      hovered={snapshot.selection.hoveredNodeId === node.id}
+                      onHoverChange={hoverNode}
+                      onClick={handleFocusAndFlyToNode}
+                    />
                   );
                 })}
               </div>
@@ -939,7 +1106,7 @@ export function WorkspaceShell() {
 
           {/* Floating Google-Style Pill Composer with On-Demand Image Upload */}
           <div className="p-3.5 pt-2 space-y-2">
-            {(pendingImage || selectedLayerId) && (
+            {(pendingImage || selectedLayerId || focusedCanvasNode) && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {pendingImage && (
                   <span
@@ -951,6 +1118,25 @@ export function WorkspaceShell() {
                       type="button"
                       onClick={() => setPendingImage(null)}
                       aria-label="Remove image"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+                {focusedCanvasNode && (
+                  <span
+                    data-focused-pin={focusedCanvasNode.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium m3-pill"
+                    style={{
+                      background: 'var(--espresso)',
+                      color: 'var(--cream)',
+                    }}
+                  >
+                    <span>Focused: {focusedCanvasNode.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => selectNode(null)}
+                      aria-label={`Clear focused node ${focusedCanvasNode.label}`}
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -1006,15 +1192,18 @@ export function WorkspaceShell() {
               </button>
 
               <input
+                ref={composerInputRef}
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={
                   selectedLayerId && activeSurface === 'traced_svg'
                     ? `Ask primary LLM about "${selectedLayerId}" (manifest only)...`
-                    : dshConnected
-                      ? 'Ask dsh to build or morph a living canvas...'
-                      : 'Explore patches ("next", "add cache", "focus orders-db") or upload an image...'
+                    : focusedCanvasNode
+                      ? `Ask about "${focusedCanvasNode.label}"...`
+                      : dshConnected
+                        ? 'Ask dsh to build or morph a living canvas...'
+                        : 'Explore patches ("next", "add cache", "focus orders-db") or upload an image...'
                 }
                 className="flex-1 bg-transparent text-sm outline-none text-espresso"
               />
@@ -1245,7 +1434,12 @@ export function WorkspaceShell() {
               )}
             </div>
           ) : (
-            <CanvasStage dshConnected={dshConnected} />
+            <CanvasStage
+              dshConnected={dshConnected}
+              actionsDisabled={isSending || isTracing}
+              onNodeAction={(action, node) => void handleCanvasNodeAction(action, node)}
+              onRunSubagentPass={(mode) => void handleRunSubagentPass(mode)}
+            />
           )}
 
           <div

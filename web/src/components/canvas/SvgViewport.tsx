@@ -18,6 +18,7 @@ import {
   type ZoomTransform,
 } from 'd3';
 import type { PositionedNode, SceneLayout } from '@/types/scene';
+import type { CanvasViewportTransform } from '@/lib/nodeChips';
 
 const DEFAULT_SVG_ID = 'vishwakarma-canvas-svg';
 const DEFAULT_DOT_PATTERN_ID = 'vishwakarma-dot-grid';
@@ -60,6 +61,7 @@ export interface SvgViewportProps {
   children: React.ReactNode;
   onBackgroundClick?: () => void;
   onZoomChange?: (scale: number) => void;
+  onTransformChange?: (transform: CanvasViewportTransform) => void;
 }
 
 interface BoundingBox {
@@ -174,6 +176,7 @@ export const SvgViewport = forwardRef<SvgViewportHandle, SvgViewportProps>(
       children,
       onBackgroundClick,
       onZoomChange,
+      onTransformChange,
     },
     ref,
   ) {
@@ -185,12 +188,16 @@ export const SvgViewport = forwardRef<SvgViewportHandle, SvgViewportProps>(
     const transformRef = useRef<ZoomTransform>(zoomIdentity);
     const layoutRef = useRef<SceneLayout>(layout);
     const onZoomChangeRef = useRef<((scale: number) => void) | undefined>(onZoomChange);
+    const onTransformChangeRef = useRef<((t: CanvasViewportTransform) => void) | undefined>(
+      onTransformChange,
+    );
     const pointerDownRef = useRef<{ x: number; y: number; fromBackground: boolean } | null>(null);
 
     const [transform, setTransform] = useState<ZoomTransform>(zoomIdentity);
 
     layoutRef.current = layout;
     onZoomChangeRef.current = onZoomChange;
+    onTransformChangeRef.current = onTransformChange;
 
     useEffect(() => {
       const svgEl = svgRef.current;
@@ -230,6 +237,11 @@ export const SvgViewport = forwardRef<SvgViewportHandle, SvgViewportProps>(
           transformRef.current = nextTransform;
           setTransform(nextTransform);
           onZoomChangeRef.current?.(nextTransform.k);
+          onTransformChangeRef.current?.({
+            x: nextTransform.x,
+            y: nextTransform.y,
+            k: nextTransform.k,
+          });
         });
 
       zoomBehaviorRef.current = zoomBehavior;

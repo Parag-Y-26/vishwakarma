@@ -41,17 +41,17 @@
 - [x] Sync `plugins/vishwakarma-unlimited-svg/src/index.ts` (`activateOnImageOnly: true`, `buildLayerManifest`, deliverables vs context separation) and verify `pnpm typecheck`, `pnpm test`, and `pnpm build:web`
 
 ## Phase 3 — Bidirectional Tethering, Grounded Tools & All 8 Surfaces
-- [ ] Build inline `[Node Chips]` parser in chat messages with bidirectional hover pulsing and click-to-fly-to-node
-- [ ] Build floating Material 3 node action bar (`Explain · Expand · Critique · Ask`) and composer context pin (`Focused: <Node> ×`)
-- [ ] Wire `packages/subagent/` for parallel **Critique Subagent** (auto-draws burnt-amber `perfect-freehand` warning circles) and **Declutter Subagent** (auto-clusters >12 nodes)
-- [ ] Wire `packages/fs/` + `packages/lsp/` for **Codebase → Living Blueprint** and `packages/web/` + `packages/mcp/` for **Live Research → Decision Matrix**
-- [ ] Implement **Simulation** renderer (`mathjs` live formula evaluation + slider HUD + overload pulse rings)
-- [ ] Implement **Editorial** renderer (`@chenglou/pretext` `layoutNextLine` prose wrapping around live `visx` / SVG diagrams + `KaTeX`)
-- [ ] Implement **Stepper** renderer (animated array/state cells, pointer badges, synchronized code trace, Play/Prev/Next controls)
-- [ ] Implement **Decision** renderer (`d3-scale` 2×2 quadrant matrix + weighted priority slider + live winner ring)
-- [ ] Implement **Wireframe** renderer (`roughjs` sketchy mobile/web UI blocks + clickable layout swaps)
-- [ ] Implement **Timeline** renderer (`elkjs` / Gantt dependency bars + click-to-toggle status + automatic downstream risk propagation)
-- [ ] Implement **Whiteboard** renderer (`roughjs` + `perfect-freehand` live ink callouts + step-by-step tutor overlay)
+- [x] Build inline `[Node Chips]` parser in chat messages with bidirectional hover pulsing and click-to-fly-to-node
+- [x] Build floating Material 3 node action bar (`Explain · Expand · Critique · Ask`) and composer context pin (`Focused: <Node> ×`)
+- [x] Wire `packages/subagent/` for parallel **Critique Subagent** (auto-draws burnt-amber `perfect-freehand` warning circles) and **Declutter Subagent** (auto-clusters >12 nodes)
+- [x] Wire `packages/fs/` + `packages/lsp/` for **Codebase → Living Blueprint** and `packages/web/` + `packages/mcp/` for **Live Research → Decision Matrix**
+- [x] Implement **Simulation** renderer (`mathjs` live formula evaluation + slider HUD + overload pulse rings)
+- [x] Implement **Editorial** renderer (`@chenglou/pretext` `layoutNextLine` prose wrapping around live `visx` / SVG diagrams + `KaTeX`)
+- [x] Implement **Stepper** renderer (animated array/state cells, pointer badges, synchronized code trace, Play/Prev/Next controls)
+- [x] Implement **Decision** renderer (`d3-scale` 2×2 quadrant matrix + weighted priority slider + live winner ring)
+- [x] Implement **Wireframe** renderer (`roughjs` sketchy mobile/web UI blocks + clickable layout swaps)
+- [x] Implement **Timeline** renderer (`elkjs` / Gantt dependency bars + click-to-toggle status + automatic downstream risk propagation)
+- [x] Implement **Whiteboard** renderer (`roughjs` + `perfect-freehand` live ink callouts + step-by-step tutor overlay)
 
 ## Phase 4 — Session Time-Travel, Forking, Creator Mode & Export
 - [ ] Wire turn diff pills (`+2 nodes · 1 edge`) to `dsh` `packages/session/` replay for instant canvas time-travel

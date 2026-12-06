@@ -85,29 +85,29 @@ vishwakarma/
 │   ├── vishwakarma-providers/       # NIM, OpenRouter, OpenAI, Anthropic, Custom adapters + model discovery
 │   ├── vishwakarma-canvas/          # CanvasService, update_canvas tool, durable canvas/updated events & scene reducer
 │   ├── vishwakarma-context/         # SessionMessageProjection raw-patch compaction + agent/pre-step canonical summary
-│   ├── vishwakarma-subagents/       # (Phase 3) Parallel Critique & Declutter subagents
+│   ├── vishwakarma-subagents/       # Parallel Critique (burnt-amber circles) & Declutter (>12 node clusters) subagents
+│   ├── vishwakarma-grounded/        # In-process TypeScript ctx.lsp + codebase_to_blueprint (fs+lsp) & research_to_decision (web+mcp)
 │   ├── vishwakarma-surfaces/        # 8 surface SKILL.md packs + hot-swappable SurfaceSkillController
 │   └── vishwakarma-unlimited-svg/   # On-demand image-to-SVG specialist (deliverables + compact manifest)
 ├── web/                             # Next.js + React + Chocolate Truffle Material 3 UI
 │   ├── vitest.config.mts            # Vitest node test runner configuration
 │   └── src/
 │       ├── app/                     # globals.css (Chocolate Truffle tokens), layout.tsx, page.tsx, api/dsh/*, api/unlimited-svg/*
-│       ├── lib/                     # dshClient.ts, dshEvents.ts, providers.ts, unlimitedSvgCore.ts, unlimitedSvgPrep.ts, unlimitedSvgStream.ts
+│       ├── lib/                     # dshClient.ts, dshEvents.ts, providers.ts, nodeChips.ts, inkStrokes.ts, canvasSubagents.ts, unlimitedSvg*
 │       ├── server/                  # dshRuntime.ts, notifications.ts (+ unit & dsh SDK integration tests)
 │       ├── types/                   # scene.ts (strict Zod + TS scene contracts) & scene.test.ts
-│       ├── engine/                  # pretextMeasurer.ts, layoutSolver.ts, demoPatches.ts, phase1Pipeline.test.ts (+ unit tests)
-│       │                            # (Phase 3-4: formulaRunner.ts, svgExporter.ts)
+│       ├── engine/                  # pretextMeasurer.ts, layoutSolver.ts, demoPatches.ts, surfaces/* (simulation, editorial, stepper, decision, wireframe, timeline, whiteboard)
 │       ├── store/                   # sceneStore.ts (Zustand + immer) & sceneStore.test.ts
 │       └── components/
 │           ├── WorkspaceShell.tsx
 │           ├── TopHeaderBar.tsx
 │           ├── ProviderSettingsModal.tsx
-│           ├── chat/                # (Phase 3) ChatPane, MessageBubble, NodeChip, TurnDiffPill, PromptComposer
+│           ├── chat/                # NodeChip.tsx (inline + inspector chips)
 │           └── canvas/
 │               ├── CanvasStage.tsx
 │               ├── SvgViewport.tsx
-│               ├── FloatingActionBar.tsx    # (Phase 3)
-│               ├── primitives/              # SvgNodeCard.tsx, SvgEdgeLayer.tsx (+ Phase 3 InkAnnotationLayer)
-│               └── surfaces/                # (Phase 3) Graph, Simulation, Editorial, Stepper, Decision, Wireframe, Timeline, Whiteboard
+│               ├── FloatingActionBar.tsx    # Anchored M3 Explain · Expand · Critique · Ask toolbar
+│               ├── primitives/              # SvgNodeCard.tsx, SvgEdgeLayer.tsx, InkAnnotationLayer.tsx
+│               └── surfaces/                # SurfaceDispatcher + 7 specialized pure-SVG surfaces & interactive HUDs
 └── docs/                            # AIM.md, architecture.md, SYSTEM_DESIGN.md, design.md, rules.md, WORKFLOW.md, TODO.md, DECISIONS.md, purpose.md, techstack.md
 ```

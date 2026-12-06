@@ -199,6 +199,10 @@ describe.skipIf(!hasHarness)('real dsh SDK canvas composition', () => {
         'vishwakarma-context',
         'vishwakarma-surfaces',
         'vishwakarma-unlimited-svg',
+        'vishwakarma-subagents',
+        'lsp',
+        'tool-lsp',
+        'vishwakarma-grounded',
       ]);
 
       const turn1Events: DshEvent[] = [];
@@ -224,7 +228,14 @@ describe.skipIf(!hasHarness)('real dsh SDK canvas composition', () => {
         stream: true,
       });
       const req1Text = serializedMessagesText(requestBodies[0]);
-      expect(JSON.stringify(requestBodies[0]?.tools ?? [])).toContain('update_canvas');
+      const serializedTools = JSON.stringify(requestBodies[0]?.tools ?? []);
+      expect(serializedTools).toContain('update_canvas');
+      expect(serializedTools).toContain('review_canvas_parallel');
+      expect(serializedTools).toContain('critique_canvas');
+      expect(serializedTools).toContain('declutter_canvas');
+      expect(serializedTools).toContain('lsp');
+      expect(serializedTools).toContain('codebase_to_blueprint');
+      expect(serializedTools).toContain('research_to_decision');
       expect(req1Text).toContain('vishwakarma-surface-graph');
 
       const turn2Events: DshEvent[] = [];

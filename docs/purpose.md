@@ -9,7 +9,8 @@ Every frontend component and DeepSeek Harness (`dsh`) Cordis plugin in Vishwakar
 | **vishwakarma-providers** | `plugins/vishwakarma-providers/` | Extends `dsh` `packages/llm/` with V1 adapters for NVIDIA NIM, OpenRouter, OpenAI, Anthropic, and Custom Endpoints (offline `llama.cpp`/`Ollama` parked for V2). |
 | **vishwakarma-canvas** | `plugins/vishwakarma-canvas/` | Mounts the strict `zod`-validated `update_canvas` tool on `ctx.tools`, stores turn patches in `packages/deliverables/`, and emits typed Cordis events to the frontend. |
 | **vishwakarma-context** | `plugins/vishwakarma-context/` | Hooks a Cordis `waterfall` listener into `packages/context/` + `packages/compaction/` to strip verbose historical patch JSON and inject one compact canonical Scene Graph summary per turn. |
-| **vishwakarma-subagents** | `plugins/vishwakarma-subagents/` | Uses `packages/subagent/` & `packages/team/` to run parallel **Critique** (bottleneck ink callouts) and **Declutter** (auto-clustering) specialist agents. |
+| **vishwakarma-subagents** | `plugins/vishwakarma-subagents/` | Uses `packages/subagent/` (`ctx.subagents.startActivation`) to run parallel **Critique** (burnt-amber circle callouts) and **Declutter** (>12 node clusters) child agents. |
+| **vishwakarma-grounded** | `plugins/vishwakarma-grounded/` | Registers an in-process TypeScript `ctx.lsp` provider over `ctx.fs`, plus `codebase_to_blueprint` (`fs` + `lsp`) and `research_to_decision` (`web` + `mcpManager`). |
 | **Surface Skill Packs** | `plugins/vishwakarma-surfaces/*` | Packages each of the 8 surfaces as a lightweight `packages/skill/` `SKILL.md` + `ctx.effect()` schema loaded on demand when the AI switches surfaces. |
 | **dsh Core Subsystems** | `packages/session/`, `fs/`, `lsp/`, `web/`, `mcp/`, `extensions/` | Provides durable append-only replay & session forking (time-travel), codebase/LSP/web grounding, MCP tools, and Creator Mode runtime plugins. |
 

@@ -1,0 +1,31 @@
+{
+  "name": "@vishwakarma/plugin-grounded",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "link:../../harness/vendor/cordis",
+    "@deepseek-ai/dsh-agent": "link:../../harness/packages/core/agent",
+    "@deepseek-ai/dsh-fs": "link:../../harness/packages/fs/fs",
+    "@deepseek-ai/dsh-lsp": "link:../../harness/packages/lsp/lsp",
+    "@deepseek-ai/dsh-mcp-manager": "link:../../harness/packages/mcp/mcp-manager",
+    "@deepseek-ai/dsh-mcp-resources": "link:../../harness/packages/mcp/mcp-resources",
+    "@deepseek-ai/dsh-session": "link:../../harness/packages/core/session",
+    "@deepseek-ai/dsh-tools": "link:../../harness/packages/core/tools",
+    "@deepseek-ai/dsh-web": "link:../../harness/packages/web/web",
+    "@deepseek-ai/schemastery": "link:../../harness/vendor/schemastery",
+    "@vishwakarma/plugin-canvas": "workspace:*",
+    "typescript": "^5.7.3",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-fs-local": "link:../../harness/packages/fs/fs-local",
+    "@types/node": "^22.10.10",
+    "typescript": "^5.7.3"
+  }
+}

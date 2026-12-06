@@ -21,11 +21,15 @@
     "dompurify": "^3.5.1",
     "elkjs": "^0.12.2",
     "immer": "^10.1.1",
+    "katex": "^0.19.1",
     "lucide-react": "^0.474.0",
+    "mathjs": "^15.3.0",
     "motion": "^15.0.1",
     "next": "^15.1.6",
+    "perfect-freehand": "^1.2.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "roughjs": "^4.6.6",
     "yaml": "^2.9.0",
     "zod": "^4.6.6",
     "zustand": "^5.0.3"
@@ -33,6 +37,7 @@
   "devDependencies": {
     "@types/d3": "^7.4.3",
     "@types/dompurify": "^3.2.0",
+    "@types/katex": "^0.16.8",
     "@types/node": "^22.10.10",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",

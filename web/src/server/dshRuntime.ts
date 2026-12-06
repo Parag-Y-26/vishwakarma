@@ -141,6 +141,24 @@ export class DshRuntimeManager {
             name: join(PROJECT_ROOT, 'plugins/vishwakarma-unlimited-svg/src/index.ts'),
             config: { enabled: true, activateOnImageOnly: true },
           },
+          {
+            id: 'vishwakarma-subagents',
+            name: join(PROJECT_ROOT, 'plugins/vishwakarma-subagents/src/index.ts'),
+            config: { provider: 'spawn', autoDeclutterThreshold: 12 },
+          },
+          {
+            id: 'lsp',
+            name: join(HARNESS_ROOT, 'packages/lsp/lsp/lib/index.js'),
+          },
+          {
+            id: 'tool-lsp',
+            name: join(HARNESS_ROOT, 'packages/lsp/tool-lsp/lib/index.js'),
+          },
+          {
+            id: 'vishwakarma-grounded',
+            name: join(PROJECT_ROOT, 'plugins/vishwakarma-grounded/src/index.ts'),
+            config: { registerBuiltinTypeScriptLsp: true, defaultMaxBlueprintNodes: 18 },
+          },
         ],
       },
     ];

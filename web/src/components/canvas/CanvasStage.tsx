@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Layers,
   Maximize2,
   Minus,
   Pause,
@@ -10,35 +11,57 @@ import {
   Plus,
   RotateCcw,
   StepForward,
+  Wand2,
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import { PHASE1_DEMO_STEPS } from '@/engine/demoPatches';
 import { solveSceneLayout } from '@/engine/layoutSolver';
 import {
   ensureFontsLoaded,
-  measureEdgePill,
   measureSceneNodes,
 } from '@/engine/pretextMeasurer';
 import { useSceneStore } from '@/store/sceneStore';
+import {
+  AUTO_DECLUTTER_NODE_THRESHOLD,
+  countUngroupedNodes,
+} from '@/lib/canvasSubagents';
+import {
+  computeFloatingBarPosition,
+  type CanvasViewportTransform,
+  type NodeActionKind,
+} from '@/lib/nodeChips';
 import type {
-  PositionedGroup,
-  PositionedNode,
-  SceneAnnotation,
   SceneLayout,
+  SceneNode,
   SceneSnapshot,
+  SurfaceType,
 } from '@/types/scene';
+import { FloatingActionBar } from '@/components/canvas/FloatingActionBar';
 import { SvgViewport, type SvgViewportHandle } from '@/components/canvas/SvgViewport';
-import { SvgEdgeLayer } from '@/components/canvas/primitives/SvgEdgeLayer';
-import { SvgNodeCard } from '@/components/canvas/primitives/SvgNodeCard';
+import {
+  SurfaceHudOverlay,
+  SurfaceSvgBody,
+  useSurfaceController,
+} from '@/components/canvas/surfaces/SurfaceDispatcher';
 
 export interface CanvasStageProps {
   dshConnected?: boolean;
+  actionsDisabled?: boolean;
+  onNodeAction?: (action: NodeActionKind, node: SceneNode) => void;
+  onRunSubagentPass?: (mode: 'critique' | 'declutter' | 'parallel') => void;
 }
 
 const MORPH_STEP_INTERVAL_MS = 1450;
 const ZOOM_STEP_FACTOR = 1.25;
-const ANNOTATION_AMBER = '#C05800';
-const MAX_ANNOTATION_NOTE_CHARS = 54;
+const ALL_SURFACES: readonly SurfaceType[] = [
+  'graph',
+  'simulation',
+  'editorial',
+  'stepper',
+  'decision',
+  'wireframe',
+  'timeline',
+  'whiteboard',
+];
 
 /**
  * Computes a deterministic structural key over nodes, edges, groups, and active surface
@@ -100,176 +123,21 @@ export function hasCompleteMeasuredAndLayout(snapshot: SceneSnapshot): boolean {
   return true;
 }
 
-function isValidBox(box: PositionedNode | PositionedGroup | undefined): box is PositionedNode | PositionedGroup {
-  return (
-    box !== undefined &&
-    Number.isFinite(box.x) &&
-    Number.isFinite(box.y) &&
-    Number.isFinite(box.width) &&
-    Number.isFinite(box.height) &&
-    box.width > 0 &&
-    box.height > 0
-  );
-}
-
-function formatAnnotationNote(note: string | undefined): string {
-  const trimmed = note?.trim() ?? '';
-  if (trimmed.length <= MAX_ANNOTATION_NOTE_CHARS) {
-    return trimmed;
-  }
-  return `${trimmed.slice(0, MAX_ANNOTATION_NOTE_CHARS - 1)}…`;
-}
-
-function SvgAnnotationLayer({
-  annotations,
-  layout,
-}: {
-  annotations: SceneAnnotation[];
-  layout: SceneLayout;
-}) {
-  if (annotations.length === 0) {
-    return null;
-  }
-
-  return (
-    <g data-layer="annotations" pointerEvents="none" style={{ userSelect: 'none' }}>
-      {annotations.map((ann) => {
-        const targetBox = layout.nodes[ann.targetId] ?? layout.groups?.[ann.targetId];
-        if (!isValidBox(targetBox)) {
-          return null;
-        }
-
-        const strokeColor = ann.color?.trim() ? ann.color.trim() : ANNOTATION_AMBER;
-        const cx = targetBox.x + targetBox.width / 2;
-        const cy = targetBox.y + targetBox.height / 2;
-        const displayNote = formatAnnotationNote(ann.note);
-        const pillMeasure = displayNote ? measureEdgePill(displayNote) : null;
-        const notePillY =
-          ann.style === 'arrow'
-            ? targetBox.y - 34
-            : targetBox.y + targetBox.height + 24;
-
-        return (
-          <g key={ann.id} data-annotation-id={ann.id} data-annotation-style={ann.style}>
-            {ann.style === 'circle' && (
-              <>
-                <motion.ellipse
-                  cx={cx}
-                  cy={cy}
-                  rx={targetBox.width / 2 + 13}
-                  ry={targetBox.height / 2 + 11}
-                  transform={`rotate(-1.5 ${cx} ${cy})`}
-                  fill="none"
-                  stroke={strokeColor}
-                  strokeWidth={5}
-                  strokeOpacity={0.16}
-                  initial={{ opacity: 0.45 }}
-                  animate={{ opacity: [0.45, 0.9, 0.45] }}
-                  transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
-                />
-                <ellipse
-                  cx={cx}
-                  cy={cy}
-                  rx={targetBox.width / 2 + 11}
-                  ry={targetBox.height / 2 + 9}
-                  transform={`rotate(-1.5 ${cx} ${cy})`}
-                  fill="none"
-                  stroke={strokeColor}
-                  strokeWidth={2}
-                  strokeDasharray="7 4"
-                  strokeLinecap="round"
-                />
-                <circle
-                  cx={targetBox.x + targetBox.width + 6}
-                  cy={targetBox.y + 4}
-                  r={8}
-                  fill={strokeColor}
-                />
-                <text
-                  x={targetBox.x + targetBox.width + 6}
-                  y={targetBox.y + 7.5}
-                  textAnchor="middle"
-                  fontSize={10.5}
-                  fontWeight={700}
-                  fontFamily="JetBrains Mono, ui-monospace, monospace"
-                  fill="#FDFBD4"
-                >
-                  !
-                </text>
-              </>
-            )}
-
-            {ann.style === 'underline' && (
-              <motion.path
-                d={`M ${targetBox.x + 6} ${targetBox.y + targetBox.height + 7} Q ${cx} ${targetBox.y + targetBox.height + 13} ${targetBox.x + targetBox.width - 6} ${targetBox.y + targetBox.height + 7}`}
-                fill="none"
-                stroke={strokeColor}
-                strokeWidth={2.4}
-                strokeLinecap="round"
-                initial={{ opacity: 0.65 }}
-                animate={{ opacity: [0.65, 1, 0.65] }}
-                transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
-              />
-            )}
-
-            {ann.style === 'arrow' && (
-              <g>
-                <path
-                  d={`M ${targetBox.x - 24} ${targetBox.y - 22} Q ${targetBox.x - 6} ${targetBox.y - 18} ${targetBox.x + 8} ${targetBox.y - 4}`}
-                  fill="none"
-                  stroke={strokeColor}
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                />
-                <path
-                  d={`M ${targetBox.x + 2} ${targetBox.y - 8} L ${targetBox.x + 10} ${targetBox.y - 2} L ${targetBox.x + 9} ${targetBox.y - 11} Z`}
-                  fill={strokeColor}
-                />
-              </g>
-            )}
-
-            {displayNote && pillMeasure && (
-              <g>
-                <rect
-                  x={cx - pillMeasure.width / 2}
-                  y={notePillY - pillMeasure.height / 2}
-                  width={pillMeasure.width}
-                  height={pillMeasure.height}
-                  rx={pillMeasure.height / 2}
-                  fill="#FDFBD4"
-                  stroke={strokeColor}
-                  strokeWidth={1.2}
-                />
-                <text
-                  x={cx}
-                  y={notePillY + 3.4}
-                  textAnchor="middle"
-                  fontSize={10.5}
-                  fontWeight={500}
-                  fontFamily="JetBrains Mono, ui-monospace, monospace"
-                  fill={strokeColor}
-                  textRendering="geometricPrecision"
-                >
-                  {displayNote}
-                </text>
-              </g>
-            )}
-          </g>
-        );
-      })}
-    </g>
-  );
-}
-
 /**
  * Pure-SVG Living Canvas Stage orchestrating the 4-stage pipeline:
  * `ensureFontsLoaded` -> `measureSceneNodes` (Pretext) -> `solveSceneLayout` (ELK + d3)
  * -> `setMeasuredAndLayout` + `motion` 60fps spring primitives + `d3-zoom` camera fly-to.
  */
-export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
+export function CanvasStage({
+  dshConnected = false,
+  actionsDisabled = false,
+  onNodeAction,
+  onRunSubagentPass,
+}: CanvasStageProps) {
   const snapshot = useSceneStore((s) => s.snapshot);
   const history = useSceneStore((s) => s.history);
   const activeTurnIndex = useSceneStore((s) => s.activeTurnIndex);
+  const focusRequestCount = useSceneStore((s) => s.focusRequestCount);
   const telemetry = useSceneStore((s) => s.telemetry);
   const lastError = useSceneStore((s) => s.lastError);
   const applyCanvasUpdate = useSceneStore((s) => s.applyCanvasUpdate);
@@ -279,19 +147,48 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
   const hoverNode = useSceneStore((s) => s.hoverNode);
   const resetScene = useSceneStore((s) => s.resetScene);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<SvgViewportHandle | null>(null);
   const hasAutoBootstrappedRef = useRef(false);
   const hasClearedDemoForDshRef = useRef(false);
   const hasInitialFitRef = useRef(false);
+  const lastSurfaceFitRef = useRef<SurfaceType>('graph');
   const lastFocusedKeyRef = useRef('');
   const pipelineVersionRef = useRef(0);
   const solvedTurnsRef = useRef<Map<number, string>>(new Map());
   const lastResolvedSignatureRef = useRef<string | null>(null);
 
-  const [zoomScale, setZoomScale] = useState(1);
+  const surfaceController = useSurfaceController(snapshot);
+
+  const [viewportTransform, setViewportTransform] = useState<CanvasViewportTransform>({
+    x: 0,
+    y: 0,
+    k: 1,
+  });
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
   const [isPlayingMorph, setIsPlayingMorph] = useState(false);
   const [isLayoutPending, setIsLayoutPending] = useState(false);
   const [pipelineError, setPipelineError] = useState<string | null>(null);
+
+  const zoomScale = viewportTransform.k;
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      setStageSize({ width: rect.width, height: rect.height });
+    };
+    updateSize();
+
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const geometrySignature = useMemo(() => computeGeometrySignature(snapshot), [snapshot]);
   const needsLayout =
@@ -389,30 +286,36 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
     };
   }, [geometrySignature, activeTurnIndex, needsLayout, setMeasuredAndLayout]);
 
-  // 3. Fit initial layout or smoothly flyTo focused nodes after layout settles.
-  const focusedKey = snapshot.selection.focusedNodeIds.join('|');
+  // 3. Fit initial layout, re-fit on surface change, or smoothly flyTo focused nodes.
+  const focusedKey = `${snapshot.selection.focusedNodeIds.join('|')}:${focusRequestCount}`;
   const isCurrentLayoutResolved =
-    snapshot.nodeOrder.length > 0 &&
-    !isLayoutPending &&
-    solvedTurnsRef.current.get(activeTurnIndex) === geometrySignature &&
-    hasCompleteMeasuredAndLayout(snapshot);
+    snapshot.activeSurface !== 'graph' ||
+    (snapshot.nodeOrder.length > 0 &&
+      !isLayoutPending &&
+      solvedTurnsRef.current.get(activeTurnIndex) === geometrySignature &&
+      hasCompleteMeasuredAndLayout(snapshot));
 
   useEffect(() => {
     if (!isCurrentLayoutResolved) return;
-    if (Object.keys(snapshot.layout.nodes).length === 0) return;
+    if (Object.keys(surfaceController.fitLayout.nodes).length === 0) return;
 
     const rafId = requestAnimationFrame(() => {
       const viewport = viewportRef.current;
       if (!viewport) return;
 
-      if (!hasInitialFitRef.current) {
+      if (!hasInitialFitRef.current || lastSurfaceFitRef.current !== snapshot.activeSurface) {
         hasInitialFitRef.current = true;
+        lastSurfaceFitRef.current = snapshot.activeSurface;
         lastFocusedKeyRef.current = focusedKey;
-        viewport.fitToContent(snapshot.layout);
+        viewport.fitToContent(surfaceController.fitLayout);
         return;
       }
 
-      if (snapshot.selection.focusedNodeIds.length > 0 && focusedKey !== lastFocusedKeyRef.current) {
+      if (
+        snapshot.activeSurface === 'graph' &&
+        snapshot.selection.focusedNodeIds.length > 0 &&
+        focusedKey !== lastFocusedKeyRef.current
+      ) {
         const hasValidTarget = snapshot.selection.focusedNodeIds.some(
           (id) => snapshot.layout.nodes[id] !== undefined,
         );
@@ -421,12 +324,19 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
           viewport.flyTo(snapshot.selection.focusedNodeIds, snapshot.layout);
         }
       } else if (snapshot.selection.focusedNodeIds.length === 0) {
-        lastFocusedKeyRef.current = '';
+        lastFocusedKeyRef.current = focusedKey;
       }
     });
 
     return () => cancelAnimationFrame(rafId);
-  }, [isCurrentLayoutResolved, focusedKey, snapshot.layout, snapshot.selection.focusedNodeIds]);
+  }, [
+    isCurrentLayoutResolved,
+    focusedKey,
+    snapshot.activeSurface,
+    snapshot.layout,
+    surfaceController.fitLayout,
+    snapshot.selection.focusedNodeIds,
+  ]);
 
   const advanceOneDemoStep = useCallback((): boolean => {
     if (dshConnected) return false;
@@ -522,50 +432,41 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
       ? PHASE1_DEMO_STEPS[activeTurnIndex - 1]
       : undefined;
   const activeErrorMessage = pipelineError ?? lastError;
+  const primarySelectedId =
+    snapshot.selection.selectedNodeIds[snapshot.selection.selectedNodeIds.length - 1] ?? null;
+  const selectedNode = primarySelectedId ? snapshot.nodes[primarySelectedId] : undefined;
+  const selectedPositioned =
+    snapshot.activeSurface === 'graph' && primarySelectedId
+      ? snapshot.layout.nodes[primarySelectedId]
+      : undefined;
+  const floatingBarPosition =
+    selectedNode && selectedPositioned
+      ? computeFloatingBarPosition({
+          node: selectedPositioned,
+          transform: viewportTransform,
+          container: stageSize,
+        })
+      : null;
 
   return (
-    <div className="relative flex-1 w-full h-full min-h-[540px] select-none">
-      {/* Pure-SVG Viewport (100% standalone exportable, zero foreignObject) */}
+    <div ref={stageRef} className="relative flex-1 w-full h-full min-h-[540px] select-none">
+      {/* Pure-SVG Viewport (100% standalone exportable across all 8 surfaces, zero foreignObject) */}
       <div className="absolute inset-0">
         <SvgViewport
           ref={viewportRef}
           svgId="vishwakarma-canvas-svg"
-          layout={snapshot.layout}
+          layout={surfaceController.fitLayout}
           onBackgroundClick={() => selectNode(null)}
-          onZoomChange={setZoomScale}
+          onTransformChange={setViewportTransform}
         >
-          <SvgEdgeLayer
-            edges={snapshot.layout.edges}
-            groups={snapshot.layout.groups}
-            selectedNodeIds={snapshot.selection.selectedNodeIds}
-            hoveredNodeId={snapshot.selection.hoveredNodeId}
+          <SurfaceSvgBody
+            snapshot={snapshot}
+            controller={surfaceController}
+            selectedSet={selectedSet}
+            focusedSet={focusedSet}
+            onSelectNode={selectNode}
+            onHoverNode={hoverNode}
           />
-
-          <g data-layer="nodes">
-            {snapshot.nodeOrder.map((nodeId) => {
-              const node = snapshot.nodes[nodeId];
-              const positioned = snapshot.layout.nodes[nodeId];
-              const measured = snapshot.measured[nodeId];
-              if (!node || !positioned || !measured) {
-                return null;
-              }
-              return (
-                <SvgNodeCard
-                  key={node.id}
-                  node={node}
-                  positioned={positioned}
-                  measured={measured}
-                  selected={selectedSet.has(node.id)}
-                  hovered={snapshot.selection.hoveredNodeId === node.id}
-                  focused={focusedSet.has(node.id)}
-                  onSelect={selectNode}
-                  onHoverChange={hoverNode}
-                />
-              );
-            })}
-          </g>
-
-          <SvgAnnotationLayer annotations={snapshot.annotations} layout={snapshot.layout} />
         </SvgViewport>
       </div>
 
@@ -672,22 +573,113 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
         </div>
         )}
 
-        {activeStepMeta && (
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+          {/* Interactive 8-Surface Carry-Over Switcher */}
           <div
-            className="pointer-events-auto hidden xl:flex items-center gap-2 px-3 py-1.5 m3-pill text-xs"
+            className="hidden md:flex items-center gap-1 px-2 py-1 m3-pill shadow-sm"
             style={{
-              background: 'rgba(253, 251, 212, 0.92)',
-              border: '1px solid rgba(113, 54, 0, 0.14)',
-              color: 'var(--espresso)',
+              background: 'rgba(255, 255, 255, 0.94)',
+              border: '1px solid rgba(113, 54, 0, 0.16)',
+              backdropFilter: 'blur(8px)',
             }}
+            role="group"
+            aria-label="Canvas surface selector"
           >
-            <span
-              className="w-2 h-2 rounded-full shrink-0"
-              style={{ background: 'var(--amber)' }}
-            />
-            <span className="font-medium truncate max-w-[260px]">{activeStepMeta.title}</span>
+            {ALL_SURFACES.map((surface) => {
+              const active = snapshot.activeSurface === surface;
+              return (
+                <button
+                  key={surface}
+                  type="button"
+                  disabled={actionsDisabled}
+                  onClick={() => {
+                    if (active) return;
+                    applyCanvasUpdate({
+                      action: 'switch_surface',
+                      surface,
+                      reason: `Switched view to ${surface}`,
+                      carryOverIds: snapshot.nodeOrder,
+                    });
+                  }}
+                  className="px-2 py-0.5 text-[10.5px] font-medium m3-pill capitalize transition-colors"
+                  style={
+                    active
+                      ? { background: 'var(--espresso)', color: 'var(--cream)' }
+                      : { background: 'transparent', color: 'var(--cocoa)' }
+                  }
+                >
+                  {surface}
+                </button>
+              );
+            })}
           </div>
-        )}
+
+          {snapshot.nodeOrder.length > 0 && onRunSubagentPass && (
+            <div
+              className="flex items-center gap-1 px-2 py-1 m3-pill shadow-sm"
+              style={{
+                background: 'rgba(255, 255, 255, 0.94)',
+                border: '1px solid rgba(113, 54, 0, 0.16)',
+                backdropFilter: 'blur(8px)',
+              }}
+            >
+              <button
+                type="button"
+                disabled={actionsDisabled}
+                onClick={() => onRunSubagentPass('critique')}
+                className="px-2.5 py-0.5 text-[11px] font-medium m3-pill inline-flex items-center gap-1 transition-opacity hover:opacity-85 disabled:opacity-50"
+                style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
+                title="Run Critique Subagent to draw burnt-amber warning circles"
+              >
+                <Wand2 className="w-3 h-3" />
+                <span>Critique</span>
+              </button>
+              {(() => {
+                const ungroupedCount = countUngroupedNodes(snapshot);
+                const needsDeclutter = ungroupedCount > AUTO_DECLUTTER_NODE_THRESHOLD;
+                if (!needsDeclutter && snapshot.nodeOrder.length < 4) return null;
+                return (
+                  <button
+                    type="button"
+                    disabled={actionsDisabled}
+                    onClick={() => onRunSubagentPass(needsDeclutter ? 'parallel' : 'declutter')}
+                    className="px-2.5 py-0.5 text-[11px] font-medium m3-pill inline-flex items-center gap-1 transition-opacity hover:opacity-85 disabled:opacity-50"
+                    style={
+                      needsDeclutter
+                        ? { background: '#C05800', color: '#FDFBD4' }
+                        : { background: 'var(--tonal)', color: 'var(--espresso)' }
+                    }
+                    title={
+                      needsDeclutter
+                        ? `${ungroupedCount} ungrouped nodes (>12) — run parallel Declutter + Critique subagents`
+                        : 'Cluster related nodes into semantic groups'
+                    }
+                  >
+                    <Layers className="w-3 h-3" />
+                    <span>{needsDeclutter ? `Declutter (${ungroupedCount})` : 'Declutter'}</span>
+                  </button>
+                );
+              })()}
+            </div>
+          )}
+
+          {activeStepMeta && (
+            <div
+              className="hidden xl:flex items-center gap-2 px-3 py-1.5 m3-pill text-xs"
+              style={{
+                background: 'rgba(253, 251, 212, 0.92)',
+                border: '1px solid rgba(113, 54, 0, 0.14)',
+                color: 'var(--espresso)',
+              }}
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ background: 'var(--amber)' }}
+              />
+              <span className="font-medium truncate max-w-[260px]">{activeStepMeta.title}</span>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Live dsh Empty Canvas Hint */}
@@ -726,6 +718,25 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
           <span>{activeErrorMessage}</span>
         </div>
       )}
+
+      {/* Anchored Material 3 Node Action Bar (Explain · Expand · Critique · Ask) */}
+      {selectedNode && onNodeAction && (
+        <FloatingActionBar
+          node={selectedNode}
+          position={floatingBarPosition}
+          hasSurfaceHud={
+            snapshot.activeSurface !== 'graph' && snapshot.activeSurface !== 'editorial'
+          }
+          disabled={actionsDisabled}
+          onAction={onNodeAction}
+          onClearSelection={() => selectNode(null)}
+        />
+      )}
+
+      {/* Surface-specific interactive controls kept outside <svg> */}
+      <div className="pointer-events-none absolute bottom-16 left-3 right-3 z-10 flex justify-center">
+        <SurfaceHudOverlay snapshot={snapshot} controller={surfaceController} />
+      </div>
 
       {/* Bottom Floating Chocolate Truffle HUD Strip */}
       <div
@@ -816,7 +827,7 @@ export function CanvasStage({ dshConnected = false }: CanvasStageProps) {
 
           <button
             type="button"
-            onClick={() => viewportRef.current?.fitToContent()}
+            onClick={() => viewportRef.current?.fitToContent(surfaceController.fitLayout)}
             className="px-2.5 h-7 m3-pill text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity hover:opacity-90"
             style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
           >
