@@ -1,0 +1,1245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vishwakarma — Living SVG Canvas Showcase</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --cream: #FDFBD4;
+      --espresso: #38240D;
+      --cocoa: #713600;
+      --amber: #C05800;
+      --backdrop: #F4EFE4;
+      --tonal: rgba(113, 54, 0, 0.08);
+      --tonal-strong: rgba(113, 54, 0, 0.14);
+      --amber-soft: rgba(192, 88, 0, 0.12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--backdrop);
+      color: var(--espresso);
+      margin: 0;
+      overflow-x: hidden;
+    }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .dot-grid {
+      background-color: var(--cream);
+      background-image: radial-gradient(rgba(113, 54, 0, 0.22) 1.15px, transparent 1.15px);
+      background-size: 20px 20px;
+    }
+    .m3-card {
+      border-radius: 24px;
+      box-shadow: 0 2px 12px rgba(56, 36, 13, 0.06), 0 1px 2px rgba(56, 36, 13, 0.04);
+    }
+    .m3-pill {
+      border-radius: 9999px;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    input[type="range"] {
+      accent-color: var(--amber);
+      cursor: pointer;
+    }
+    .svg-node {
+      cursor: pointer;
+      transition: transform 0.18s ease, filter 0.18s ease;
+    }
+    .svg-node:hover {
+      filter: drop-shadow(0 4px 10px rgba(56, 36, 13, 0.14));
+    }
+    @keyframes pulseRing {
+      0%, 100% { opacity: 0.95; }
+      50% { opacity: 0.45; }
+    }
+    .pulse-ring {
+      animation: pulseRing 1.8s ease-in-out infinite;
+    }
+    @keyframes waveBar {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
+    .wave-bar {
+      transform-origin: center;
+      animation: waveBar 0.9s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Material 3 Header -->
+  <header class="w-full px-4 pt-3 pb-2 flex flex-wrap items-center justify-between gap-3">
+    <!-- Brand -->
+    <div class="flex items-center gap-2.5 shrink-0">
+      <div class="w-9 h-9 rounded-2xl flex items-center justify-center" style="background: var(--espresso); color: var(--cream);">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3L4 20h16L12 3z" />
+          <circle cx="12" cy="14" r="2.2" fill="currentColor" />
+        </svg>
+      </div>
+      <div>
+        <div class="text-[17px] font-semibold tracking-tight leading-none" style="color: var(--espresso);">Vishwakarma</div>
+        <div class="text-[11px] font-medium mt-0.5" style="color: var(--cocoa);">Living SVG Canvas · 7 Surface Modes</div>
+      </div>
+    </div>
+
+    <!-- 7-Mode Segmented Pill Bar -->
+    <nav id="modeTabs" class="flex items-center gap-1 p-1 m3-pill overflow-x-auto no-scrollbar max-w-full" style="background: rgba(255,255,255,0.8); border: 1px solid rgba(113,54,0,0.12);" aria-label="Canvas surface modes">
+      <!-- Rendered by JS -->
+    </nav>
+
+    <!-- Right Controls -->
+    <div class="flex items-center gap-2 shrink-0">
+      <span id="turnBadge" class="px-3 py-1.5 text-xs font-medium m3-pill" style="background: var(--tonal); color: var(--espresso);">Turn 4/4</span>
+      <button id="exportSvgBtn" type="button" class="px-4 py-1.5 text-xs font-semibold m3-pill flex items-center gap-1.5 transition-opacity hover:opacity-90" style="background: var(--espresso); color: var(--cream);">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        Export SVG
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Split-Screen Workspace -->
+  <main class="flex-1 px-4 pb-4 pt-1 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[620px]">
+
+    <!-- Left Pane: Tethered Chat (38% -> 5 cols on 12-col grid) -->
+    <section class="lg:col-span-5 xl:col-span-4 bg-white m3-card flex flex-col overflow-hidden" style="border: 1px solid rgba(113,54,0,0.09);">
+      <!-- Chat Header -->
+      <div class="px-5 pt-4 pb-3 flex items-center justify-between" style="border-bottom: 1px solid rgba(113,54,0,0.08);">
+        <div>
+          <h1 id="chatTitle" class="text-sm font-semibold" style="color: var(--espresso);">Cloud Traffic Stress Test</h1>
+          <p id="chatSubtitle" class="text-xs mt-0.5" style="color: var(--cocoa);">Click chips to focus · Drag canvas sliders to test</p>
+        </div>
+        <span id="surfaceTag" class="px-2.5 py-1 text-[11px] font-mono font-medium m3-pill" style="background: var(--amber-soft); color: var(--amber);">simulation</span>
+      </div>
+
+      <!-- Messages Feed -->
+      <div id="chatFeed" class="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <!-- Rendered by JS -->
+      </div>
+
+      <!-- Bottom Google-style Floating Pill Composer -->
+      <div class="p-3.5 pt-2">
+        <div id="focusedPillWrap" class="mb-2 flex flex-wrap items-center gap-1.5 hidden">
+          <!-- Active focused node chip -->
+        </div>
+        <form id="chatForm" class="flex items-center gap-2 px-3.5 py-2 m3-pill transition-shadow" style="background: var(--backdrop); border: 1.5px solid rgba(113,54,0,0.22);">
+          <input id="chatInput" type="text" placeholder="Ask Vishwakarma to reshape the canvas..." class="flex-1 bg-transparent text-sm outline-none" style="color: var(--espresso);" autocomplete="off" />
+          <button type="submit" class="w-8 h-8 m3-pill flex items-center justify-center shrink-0 transition-transform active:scale-95" style="background: var(--espresso); color: var(--cream);" aria-label="Send message">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"/>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+            </svg>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Right Pane: Living Pure-SVG Canvas (62% -> 7/8 cols) -->
+    <section class="lg:col-span-7 xl:col-span-8 dot-grid m3-card relative flex flex-col overflow-hidden min-h-[540px]" style="border: 1px solid rgba(113,54,0,0.14);">
+      <!-- Top Floating Mode Controls HUD -->
+      <div id="canvasHudTop" class="px-4 pt-3.5 pb-1 flex flex-wrap items-center justify-between gap-2 z-10">
+        <!-- Mode-specific interactive controls rendered by JS -->
+      </div>
+
+      <!-- Floating Selection Action Toolbar -->
+      <div id="floatingActionBar" class="hidden absolute top-16 right-4 z-20 flex items-center gap-1 px-2 py-1.5 m3-pill bg-white" style="box-shadow: 0 6px 20px rgba(56,36,13,0.14); border: 1px solid rgba(113,54,0,0.14);">
+        <span id="actionTargetLabel" class="text-[11px] font-semibold px-2" style="color: var(--amber);"></span>
+        <button type="button" data-node-action="Explain" class="px-2.5 py-1 text-xs font-medium m3-pill hover:bg-amber-50" style="color: var(--espresso);">Explain</button>
+        <button type="button" data-node-action="Expand" class="px-2.5 py-1 text-xs font-medium m3-pill hover:bg-amber-50" style="color: var(--espresso);">Expand</button>
+        <button type="button" data-node-action="Critique" class="px-2.5 py-1 text-xs font-medium m3-pill hover:bg-amber-50" style="color: var(--espresso);">Critique</button>
+        <button type="button" data-node-action="Ask" class="px-2.5 py-1 text-xs font-semibold m3-pill" style="background: var(--espresso); color: var(--cream);">Ask</button>
+      </div>
+
+      <!-- Pure SVG Canvas Stage -->
+      <div id="canvasStage" class="flex-1 w-full flex items-center justify-center p-3 overflow-auto">
+        <!-- Interactive SVG rendered by JS -->
+      </div>
+
+      <!-- Bottom Canvas Status Strip -->
+      <div class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs z-10" style="background: rgba(253, 251, 212, 0.82); border-top: 1px solid rgba(113,54,0,0.1);">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full" style="background: var(--amber);"></span>
+          <span id="canvasStatusText" class="font-medium" style="color: var(--cocoa);">Pretext SVG layout · 0 DOM reflows</span>
+        </div>
+        <div id="canvasFooterRight" class="flex items-center gap-2 font-mono text-[11px]" style="color: var(--cocoa);">
+          <span>100% · Pure SVG</span>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 right-5 px-4 py-2.5 text-xs font-medium m3-pill shadow-lg transition-all duration-200 opacity-0 pointer-events-none z-50" style="background: var(--espresso); color: var(--cream);">
+    Exported SVG
+  </div>
+
+  <script>
+    // =========================================================================
+    // VISHWAKARMA — 7 LIVING CANVAS MODES STATE & DATA
+    // =========================================================================
+    const MODES = [
+      {
+        id: 'simulation',
+        label: 'Simulation',
+        surfaceTag: 'simulation · live math',
+        title: 'Cloud Traffic Stress Test',
+        subtitle: 'Drag Traffic & Cache Hit sliders to stress-test the system',
+        turn: 'Turn 4/4',
+        diff: '+4 live nodes · 3 flows',
+        messages: [
+          { role: 'user', text: 'Simulate what happens to our API stack if traffic spikes from 20k to 80k req/s.' },
+          {
+            role: 'ai',
+            text: 'I wired live throughput formulas into each node. At high traffic, watch how load cascades past the cache layer into the database:',
+            chips: [
+              { id: 'sim-api', label: 'API Gateway', dot: '#713600' },
+              { id: 'sim-cache', label: 'Redis Cache', dot: '#C05800' },
+              { id: 'sim-db', label: 'PostgreSQL', dot: '#38240D' }
+            ]
+          }
+        ]
+      },
+      {
+        id: 'editorial',
+        label: 'Editorial',
+        surfaceTag: 'editorial · pretext wrap',
+        title: 'Explorable: Self-Attention',
+        subtitle: 'Hover tokens or adjust Temperature to see attention sharpen',
+        turn: 'Turn 3/3',
+        diff: '+1 editorial sheet · 4 tokens',
+        messages: [
+          { role: 'user', text: 'Explain how softmax temperature changes self-attention weights visually.' },
+          {
+            role: 'ai',
+            text: 'Here is a living editorial sheet. Lower temperature concentrates attention onto the strongest semantic match, while higher temperature spreads weight evenly:',
+            chips: [
+              { id: 'tok-0', label: 'Token: "The"', dot: '#713600' },
+              { id: 'tok-1', label: 'Token: "cat"', dot: '#C05800' },
+              { id: 'tok-3', label: 'Token: "warm"', dot: '#38240D' }
+            ]
+          }
+        ]
+      },
+      {
+        id: 'stepper',
+        label: 'Stepper',
+        surfaceTag: 'stepper · execution trace',
+        title: 'Binary Search Visualizer',
+        subtitle: 'Step forward/back to trace L, Mid, and R pointers live',
+        turn: 'Turn 2/2',
+        diff: '+8 array cells · 4 steps',
+        messages: [
+          { role: 'user', text: 'Walk me through binary search finding 42 in a sorted array.' },
+          {
+            role: 'ai',
+            text: 'I mapped the array and linked it to the active loop invariants. Use Play or Next on the canvas to watch half the search space eliminate each step:',
+            chips: [
+              { id: 'cell-3', label: 'Mid = 25', dot: '#713600' },
+              { id: 'cell-5', label: 'Target = 42', dot: '#C05800' },
+              { id: 'cell-7', label: 'Right = 68', dot: '#38240D' }
+            ]
+          }
+        ]
+      },
+      {
+        id: 'decision',
+        label: 'Decision',
+        surfaceTag: 'matrix · 2x2 trade-offs',
+        title: 'Backend Stack Picker',
+        subtitle: 'Slide Speed ↔ Scale priority to re-score the quadrant live',
+        turn: 'Turn 5/5',
+        diff: '+4 options · 2 axes',
+        messages: [
+          { role: 'user', text: 'Compare Supabase, FastAPI + PG, Go + Redis, and Firebase for our MVP.' },
+          {
+            role: 'ai',
+            text: 'Plotted each stack on Ship Speed vs. Scale Ceiling. Drag the priority slider on the canvas to see which option takes the burnt-amber recommendation ring:',
+            chips: [
+              { id: 'opt-supa', label: 'Supabase', dot: '#C05800' },
+              { id: 'opt-fast', label: 'FastAPI + PG', dot: '#713600' },
+              { id: 'opt-go', label: 'Go + Redis', dot: '#38240D' }
+            ]
+          }
+        ]
+      },
+      {
+        id: 'wireframe',
+        label: 'Wireframe',
+        surfaceTag: 'wireframe · sketchy ui',
+        title: 'PulseFit Mobile Wireframe',
+        subtitle: 'Click any wireframe block to inspect or swap its layout',
+        turn: 'Turn 3/3',
+        diff: '+4 UI blocks · rough ink',
+        messages: [
+          { role: 'user', text: 'Sketch a clean mobile home screen for a minimalist fitness tracker.' },
+          {
+            role: 'ai',
+            text: 'Drafted a low-fi wireframe in Whiteboard ink. Click any block on the phone screen to toggle its layout density or ask me to redesign that section:',
+            chips: [
+              { id: 'wf-hero', label: 'Greeting Header', dot: '#713600' },
+              { id: 'wf-ring', label: 'Activity Ring', dot: '#C05800' },
+              { id: 'wf-cta', label: 'Quick Start CTA', dot: '#38240D' }
+            ]
+          }
+        ]
+      },
+      {
+        id: 'timeline',
+        label: 'Timeline',
+        surfaceTag: 'timeline · dependencies',
+        title: 'Vishwakarma 6-Week Plan',
+        subtitle: 'Click any milestone bar to cycle Done / Active / At Risk',
+        turn: 'Turn 4/4',
+        diff: '+5 milestones · 4 links',
+        messages: [
+          { role: 'user', text: 'Lay out a 6-week MVP build roadmap with dependency tracking.' },
+          {
+            role: 'ai',
+            text: 'Mapped the 5 phases with live dependency arrows. Try clicking "Pretext Engine" to mark it At Risk and watch downstream blockers highlight automatically:',
+            chips: [
+              { id: 'ms-pretext', label: 'Pretext Engine', dot: '#C05800' },
+              { id: 'ms-ai', label: 'AI Patch Loop', dot: '#713600' },
+              { id: 'ms-beta', label: 'Beta Launch', dot: '#38240D' }
+            ]
+          }
+        ]
+      },
+      {
+        id: 'whiteboard',
+        label: 'Whiteboard',
+        surfaceTag: 'voice tutor · live ink',
+        title: 'RC Low-Pass Filter Tutor',
+        subtitle: 'Slide Frequency or play Voice Tutor steps to see live ink callouts',
+        turn: 'Turn 2/2',
+        diff: '+1 circuit · 3 ink notes',
+        messages: [
+          { role: 'user', text: 'Walk me through why an RC circuit blocks high frequencies.' },
+          {
+            role: 'ai',
+            text: 'I sketched an RC filter on the board. As frequency climbs, capacitive reactance Xc drops—shorting high-frequency signals to ground before Vout:',
+            chips: [
+              { id: 'rc-r', label: 'Resistor (1kΩ)', dot: '#713600' },
+              { id: 'rc-c', label: 'Capacitor (1µF)', dot: '#C05800' },
+              { id: 'rc-vout', label: 'Vout Gain', dot: '#38240D' }
+            ]
+          }
+        ]
+      }
+    ];
+
+    // App interactive state
+    const state = {
+      activeMode: 'simulation',
+      selectedEntity: null, // { id, label }
+      hoveredEntityId: null,
+      customMessages: {}, // modeId -> extra user/ai messages
+
+      // Mode 1: Simulation
+      simTraffic: 45, // k req/s (10 - 100)
+      simCacheHit: 75, // % (40 - 95)
+
+      // Mode 2: Editorial
+      edTemp: 0.7, // 0.3 - 2.0
+      edActiveToken: 1, // "cat"
+
+      // Mode 3: Stepper
+      bsStep: 0,
+      bsTimer: null,
+
+      // Mode 4: Decision
+      decScaleWeight: 55, // 0 (Pure Speed) - 100 (Pure Scale)
+
+      // Mode 5: Wireframe
+      wfCompact: false,
+
+      // Mode 6: Timeline
+      timelineStatus: {
+        'ms-pretext': 'done',
+        'ms-elk': 'done',
+        'ms-ai': 'active',
+        'ms-modes': 'active',
+        'ms-beta': 'planned'
+      },
+
+      // Mode 7: Whiteboard Voice Tutor
+      wbFreq: 160, // Hz (10 - 2000)
+      wbTutorStep: 1, // 0, 1, 2
+      wbVoiceActive: true
+    };
+
+    // Binary search precomputed trace for target = 42
+    const BS_ARRAY = [4, 11, 18, 25, 31, 42, 57, 68];
+    const BS_STEPS = [
+      { l: 0, m: 3, r: 7, line: 2, note: 'Check mid[3] = 25. Since 25 < 42, discard left half.' },
+      { l: 4, m: 5, r: 7, line: 4, note: 'New range [4..7]. Check mid[5] = 42 — exact match!' },
+      { l: 5, m: 5, r: 5, line: 5, note: 'Found target 42 at index 5 in just 2 comparisons (O(log n)).' }
+    ];
+
+    // Editorial attention base logits (4x4) for ["The", "cat", "sat", "warm"]
+    const ED_TOKENS = ['The', 'cat', 'sat', 'warm'];
+    const ED_LOGITS = [
+      [1.2, 2.4, 0.5, 0.3],
+      [0.9, 1.5, 2.1, 2.6],
+      [0.4, 2.5, 1.4, 1.8],
+      [0.3, 2.7, 1.6, 1.2]
+    ];
+
+    // Decision options
+    const DEC_OPTIONS = [
+      { id: 'opt-supa', label: 'Supabase', speed: 92, scale: 64, tag: 'Postgres + Auth fast' },
+      { id: 'opt-fast', label: 'FastAPI + PG', speed: 74, scale: 82, tag: 'Balanced Python control' },
+      { id: 'opt-go', label: 'Go + Redis', speed: 44, scale: 96, tag: 'Ultra-low latency' },
+      { id: 'opt-fire', label: 'Firebase', speed: 88, scale: 52, tag: 'Realtime NoSQL' }
+    ];
+
+    // Timeline milestones
+    const MILESTONES = [
+      { id: 'ms-pretext', label: 'Pretext Engine', start: 0, span: 1.6, row: 0, deps: [] },
+      { id: 'ms-elk', label: 'ELK Layout', start: 1.2, span: 1.5, row: 1, deps: ['ms-pretext'] },
+      { id: 'ms-ai', label: 'AI Patch Loop', start: 2.3, span: 1.8, row: 2, deps: ['ms-pretext', 'ms-elk'] },
+      { id: 'ms-modes', label: 'Multi-Mode UI', start: 3.4, span: 1.6, row: 3, deps: ['ms-ai'] },
+      { id: 'ms-beta', label: 'Beta Launch', start: 4.8, span: 1.2, row: 4, deps: ['ms-modes'] }
+    ];
+
+    // Tutor steps for RC Circuit
+    const TUTOR_STEPS = [
+      { target: 'rc-r', title: 'Step 1 · Series Resistor R', text: 'Limits current flow into the branch (R = 1 kΩ).' },
+      { target: 'rc-c', title: 'Step 2 · Shunt Capacitor C', text: 'Xc = 1/(2πfC) drops as frequency rises, shunting highs to ground.' },
+      { target: 'rc-vout', title: 'Step 3 · Cutoff at 159 Hz', text: 'At fc = 159 Hz, gain hits −3 dB (70.7% of Vin).' }
+    ];
+
+    // =========================================================================
+    // HELPERS
+    // =========================================================================
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.opacity = '1';
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.opacity = '0'; }, 2200);
+    }
+
+    function getModeConfig() {
+      return MODES.find(m => m.id === state.activeMode);
+    }
+
+    function selectEntity(id, label) {
+      state.selectedEntity = { id, label };
+      renderAll();
+    }
+
+    function clearSelection() {
+      state.selectedEntity = null;
+      renderAll();
+    }
+
+    function pushChatExchange(userText, aiText) {
+      if (!state.customMessages[state.activeMode]) {
+        state.customMessages[state.activeMode] = [];
+      }
+      state.customMessages[state.activeMode].push({ role: 'user', text: userText });
+      state.customMessages[state.activeMode].push({ role: 'ai', text: aiText });
+      renderChat();
+      const feed = document.getElementById('chatFeed');
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    // =========================================================================
+    // RENDER: TOP MODE TABS
+    // =========================================================================
+    function renderTabs() {
+      const nav = document.getElementById('modeTabs');
+      nav.innerHTML = MODES.map(m => {
+        const active = m.id === state.activeMode;
+        return `
+          <button type="button" data-mode="${m.id}"
+            class="px-3 py-1.5 text-xs font-medium m3-pill whitespace-nowrap transition-colors"
+            style="${active
+              ? 'background: rgba(192,88,0,0.14); color: var(--amber); font-weight: 600;'
+              : 'color: var(--espresso);'}">
+            ${m.label}
+          </button>`;
+      }).join('');
+
+      nav.querySelectorAll('button').forEach(btn => {
+        btn.addEventListener('click', () => {
+          stopStepperTimer();
+          state.activeMode = btn.dataset.mode;
+          state.selectedEntity = null;
+          state.hoveredEntityId = null;
+          renderAll();
+        });
+      });
+    }
+
+    // =========================================================================
+    // RENDER: LEFT TETHERED CHAT PANE
+    // =========================================================================
+    function renderChat() {
+      const cfg = getModeConfig();
+      document.getElementById('chatTitle').textContent = cfg.title;
+      document.getElementById('chatSubtitle').textContent = cfg.subtitle;
+      document.getElementById('surfaceTag').textContent = cfg.surfaceTag;
+      document.getElementById('turnBadge').textContent = cfg.turn;
+
+      const allMsgs = [...cfg.messages, ...(state.customMessages[cfg.id] || [])];
+      const feed = document.getElementById('chatFeed');
+
+      feed.innerHTML = allMsgs.map((msg, idx) => {
+        if (msg.role === 'user') {
+          return `
+            <div class="flex items-start gap-2.5">
+              <div class="w-7 h-7 m3-pill shrink-0 flex items-center justify-center text-[11px] font-semibold" style="background: var(--espresso); color: var(--cream);">U</div>
+              <div class="px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed" style="background: var(--tonal); color: var(--espresso);">
+                ${msg.text}
+              </div>
+            </div>`;
+        }
+        const chipsHtml = msg.chips ? `
+          <div class="flex flex-wrap gap-1.5 mt-2.5">
+            ${msg.chips.map(ch => {
+              const isSel = state.selectedEntity && state.selectedEntity.id === ch.id;
+              return `
+                <button type="button" data-chip-id="${ch.id}" data-chip-label="${ch.label}"
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium m3-pill transition-all"
+                  style="background: ${isSel ? 'var(--espresso)' : 'rgba(113,54,0,0.08)'}; color: ${isSel ? 'var(--cream)' : 'var(--espresso)'}; border: 1px solid ${isSel ? 'var(--espresso)' : 'rgba(113,54,0,0.14)'};">
+                  <span class="w-2 h-2 rounded-full" style="background: ${isSel ? 'var(--cream)' : ch.dot};"></span>
+                  ${ch.label}
+                </button>`;
+            }).join('')}
+          </div>` : '';
+
+        const diffHtml = idx === 1 ? `
+          <div class="mt-2.5">
+            <span class="inline-block px-2.5 py-0.5 text-[11px] font-mono font-medium m3-pill" style="background: var(--amber); color: var(--cream);">${cfg.diff}</span>
+          </div>` : '';
+
+        return `
+          <div class="flex items-start gap-2.5">
+            <div class="w-7 h-7 m3-pill shrink-0 flex items-center justify-center text-[11px] font-bold" style="background: var(--amber-soft); color: var(--amber);">V</div>
+            <div class="flex-1 text-[13px] leading-relaxed" style="color: var(--espresso);">
+              <p>${msg.text}</p>
+              ${chipsHtml}
+              ${diffHtml}
+            </div>
+          </div>`;
+      }).join('');
+
+      // Attach chip click + hover tethering
+      feed.querySelectorAll('[data-chip-id]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectEntity(btn.dataset.chipId, btn.dataset.chipLabel);
+        });
+        btn.addEventListener('mouseenter', () => {
+          state.hoveredEntityId = btn.dataset.chipId;
+          renderCanvasStage();
+        });
+        btn.addEventListener('mouseleave', () => {
+          state.hoveredEntityId = null;
+          renderCanvasStage();
+        });
+      });
+
+      // Focused chip in composer
+      const focusWrap = document.getElementById('focusedPillWrap');
+      if (state.selectedEntity) {
+        focusWrap.classList.remove('hidden');
+        focusWrap.innerHTML = `
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium m3-pill" style="background: var(--amber-soft); color: var(--amber);">
+            Focused: <strong>${state.selectedEntity.label}</strong>
+            <button type="button" id="clearFocusBtn" class="ml-1 font-bold hover:opacity-70" aria-label="Clear focus">×</button>
+          </span>`;
+        document.getElementById('clearFocusBtn').addEventListener('click', clearSelection);
+      } else {
+        focusWrap.classList.add('hidden');
+        focusWrap.innerHTML = '';
+      }
+
+      // Floating action bar on canvas
+      const bar = document.getElementById('floatingActionBar');
+      if (state.selectedEntity) {
+        bar.classList.remove('hidden');
+        document.getElementById('actionTargetLabel').textContent = state.selectedEntity.label;
+      } else {
+        bar.classList.add('hidden');
+      }
+    }
+
+    // =========================================================================
+    // RENDER: RIGHT CANVAS TOP HUD CONTROLS
+    // =========================================================================
+    function renderCanvasHud() {
+      const hud = document.getElementById('canvasHudTop');
+      const status = document.getElementById('canvasStatusText');
+
+      if (state.activeMode === 'simulation') {
+        status.textContent = 'Live computational graph · Drag sliders to recalculate bottlenecks';
+        hud.innerHTML = `
+          <div class="flex flex-wrap items-center gap-3 px-3.5 py-2 bg-white m3-pill" style="border: 1px solid rgba(113,54,0,0.14);">
+            <label class="flex items-center gap-2 text-xs font-medium">
+              <span>Traffic:</span>
+              <input id="simTrafficRange" type="range" min="10" max="100" step="5" value="${state.simTraffic}" class="w-24" />
+              <span class="font-mono font-semibold w-14" style="color: var(--amber);">${state.simTraffic}k/s</span>
+            </label>
+            <span style="color: rgba(113,54,0,0.25);">|</span>
+            <label class="flex items-center gap-2 text-xs font-medium">
+              <span>Cache Hit:</span>
+              <input id="simCacheRange" type="range" min="40" max="95" step="5" value="${state.simCacheHit}" class="w-24" />
+              <span class="font-mono font-semibold w-10" style="color: var(--espresso);">${state.simCacheHit}%</span>
+            </label>
+          </div>`;
+        document.getElementById('simTrafficRange').addEventListener('input', e => {
+          state.simTraffic = Number(e.target.value);
+          renderCanvasHud();
+          renderCanvasStage();
+        });
+        document.getElementById('simCacheRange').addEventListener('input', e => {
+          state.simCacheHit = Number(e.target.value);
+          renderCanvasHud();
+          renderCanvasStage();
+        });
+      } else if (state.activeMode === 'editorial') {
+        status.textContent = 'Pretext editorial wrap · Hover any token to inspect attention weights';
+        hud.innerHTML = `
+          <div class="flex flex-wrap items-center gap-3 px-3.5 py-2 bg-white m3-pill" style="border: 1px solid rgba(113,54,0,0.14);">
+            <label class="flex items-center gap-2 text-xs font-medium">
+              <span>Softmax Temperature (T):</span>
+              <input id="edTempRange" type="range" min="0.3" max="2.0" step="0.1" value="${state.edTemp}" class="w-28" />
+              <span class="font-mono font-semibold w-8" style="color: var(--amber);">${state.edTemp.toFixed(1)}</span>
+            </label>
+          </div>`;
+        document.getElementById('edTempRange').addEventListener('input', e => {
+          state.edTemp = Number(e.target.value);
+          renderCanvasHud();
+          renderCanvasStage();
+        });
+      } else if (state.activeMode === 'stepper') {
+        status.textContent = `Execution Step ${state.bsStep + 1} of ${BS_STEPS.length} · Target = 42`;
+        hud.innerHTML = `
+          <div class="flex items-center gap-1.5 px-2.5 py-1.5 bg-white m3-pill" style="border: 1px solid rgba(113,54,0,0.14);">
+            <button id="bsPrev" type="button" class="px-2.5 py-1 text-xs font-medium m3-pill hover:bg-amber-50">← Prev</button>
+            <button id="bsPlay" type="button" class="px-3 py-1 text-xs font-semibold m3-pill" style="background: var(--espresso); color: var(--cream);">${state.bsTimer ? 'Pause' : 'Play Trace'}</button>
+            <button id="bsNext" type="button" class="px-2.5 py-1 text-xs font-medium m3-pill hover:bg-amber-50">Next →</button>
+            <button id="bsReset" type="button" class="px-2.5 py-1 text-xs font-medium m3-pill" style="color: var(--amber);">Reset</button>
+          </div>`;
+        document.getElementById('bsPrev').addEventListener('click', () => {
+          stopStepperTimer();
+          state.bsStep = Math.max(0, state.bsStep - 1);
+          renderCanvasHud(); renderCanvasStage();
+        });
+        document.getElementById('bsNext').addEventListener('click', () => {
+          stopStepperTimer();
+          state.bsStep = Math.min(BS_STEPS.length - 1, state.bsStep + 1);
+          renderCanvasHud(); renderCanvasStage();
+        });
+        document.getElementById('bsReset').addEventListener('click', () => {
+          stopStepperTimer();
+          state.bsStep = 0;
+          renderCanvasHud(); renderCanvasStage();
+        });
+        document.getElementById('bsPlay').addEventListener('click', () => {
+          if (state.bsTimer) {
+            stopStepperTimer();
+            renderCanvasHud();
+          } else {
+            if (state.bsStep === BS_STEPS.length - 1) state.bsStep = 0;
+            state.bsTimer = setInterval(() => {
+              if (state.bsStep < BS_STEPS.length - 1) {
+                state.bsStep++;
+                renderCanvasHud(); renderCanvasStage();
+              } else {
+                stopStepperTimer();
+                renderCanvasHud();
+              }
+            }, 1200);
+            renderCanvasHud(); renderCanvasStage();
+          }
+        });
+      } else if (state.activeMode === 'decision') {
+        status.textContent = 'Spatial 2×2 trade-off board · Slide priority to shift top recommendation';
+        hud.innerHTML = `
+          <div class="flex flex-wrap items-center gap-3 px-3.5 py-2 bg-white m3-pill" style="border: 1px solid rgba(113,54,0,0.14);">
+            <span class="text-xs font-medium">Ship Speed</span>
+            <input id="decWeightRange" type="range" min="0" max="100" step="5" value="${state.decScaleWeight}" class="w-32" />
+            <span class="text-xs font-medium">Scale Ceiling</span>
+            <span class="font-mono text-xs font-semibold px-2 py-0.5 m3-pill" style="background: var(--amber-soft); color: var(--amber);">${100 - state.decScaleWeight}/${state.decScaleWeight}</span>
+          </div>`;
+        document.getElementById('decWeightRange').addEventListener('input', e => {
+          state.decScaleWeight = Number(e.target.value);
+          renderCanvasHud(); renderCanvasStage();
+        });
+      } else if (state.activeMode === 'wireframe') {
+        status.textContent = 'Interactive rough-ink wireframe · Click phone sections to inspect or edit';
+        hud.innerHTML = `
+          <div class="flex items-center gap-2 px-3 py-1.5 bg-white m3-pill" style="border: 1px solid rgba(113,54,0,0.14);">
+            <span class="text-xs font-medium">Card Density:</span>
+            <button id="wfDensityBtn" type="button" class="px-3 py-1 text-xs font-semibold m3-pill" style="background: var(--espresso); color: var(--cream);">
+              ${state.wfCompact ? 'Compact Grid' : 'Airy Editorial'}
+            </button>
+          </div>`;
+        document.getElementById('wfDensityBtn').addEventListener('click', () => {
+          state.wfCompact = !state.wfCompact;
+          renderCanvasHud(); renderCanvasStage();
+        });
+      } else if (state.activeMode === 'timeline') {
+        status.textContent = 'Living dependency roadmap · Click any bar to toggle Done / Active / At Risk';
+        hud.innerHTML = `
+          <div class="flex items-center gap-3 px-3.5 py-1.5 bg-white m3-pill text-xs" style="border: 1px solid rgba(113,54,0,0.14);">
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background: var(--espresso);"></span>Done</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background: var(--cocoa);"></span>Active</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background: var(--amber);"></span>At Risk / Blocked</span>
+          </div>`;
+      } else if (state.activeMode === 'whiteboard') {
+        status.textContent = 'Voice + Live Whiteboard Tutor · Hand-drawn ink syncs with frequency & tutor steps';
+        hud.innerHTML = `
+          <div class="flex flex-wrap items-center gap-3 px-3.5 py-2 bg-white m3-pill" style="border: 1px solid rgba(113,54,0,0.14);">
+            <label class="flex items-center gap-2 text-xs font-medium">
+              <span>Input Freq:</span>
+              <input id="wbFreqRange" type="range" min="20" max="1500" step="20" value="${state.wbFreq}" class="w-28" />
+              <span class="font-mono font-semibold w-14" style="color: var(--amber);">${state.wbFreq} Hz</span>
+            </label>
+            <span style="color: rgba(113,54,0,0.25);">|</span>
+            <button id="wbNextStep" type="button" class="px-3 py-1 text-xs font-semibold m3-pill" style="background: var(--espresso); color: var(--cream);">
+              Tutor Step ${state.wbTutorStep + 1}/3 →
+            </button>
+          </div>`;
+        document.getElementById('wbFreqRange').addEventListener('input', e => {
+          state.wbFreq = Number(e.target.value);
+          renderCanvasHud(); renderCanvasStage();
+        });
+        document.getElementById('wbNextStep').addEventListener('click', () => {
+          state.wbTutorStep = (state.wbTutorStep + 1) % TUTOR_STEPS.length;
+          renderCanvasHud(); renderCanvasStage();
+        });
+      }
+    }
+
+    function stopStepperTimer() {
+      if (state.bsTimer) {
+        clearInterval(state.bsTimer);
+        state.bsTimer = null;
+      }
+    }
+
+    // =========================================================================
+    // RENDER: RIGHT PURE-SVG CANVAS STAGE (ALL 7 EXAMPLES)
+    // =========================================================================
+    function isHighlighted(id) {
+      return (state.selectedEntity && state.selectedEntity.id === id) || state.hoveredEntityId === id;
+    }
+
+    function renderCanvasStage() {
+      const stage = document.getElementById('canvasStage');
+      let svgHtml = '';
+
+      if (state.activeMode === 'simulation') svgHtml = buildSimulationSvg();
+      else if (state.activeMode === 'editorial') svgHtml = buildEditorialSvg();
+      else if (state.activeMode === 'stepper') svgHtml = buildStepperSvg();
+      else if (state.activeMode === 'decision') svgHtml = buildDecisionSvg();
+      else if (state.activeMode === 'wireframe') svgHtml = buildWireframeSvg();
+      else if (state.activeMode === 'timeline') svgHtml = buildTimelineSvg();
+      else if (state.activeMode === 'whiteboard') svgHtml = buildWhiteboardSvg();
+
+      stage.innerHTML = svgHtml;
+
+      // Bind SVG node clicks
+      stage.querySelectorAll('[data-svg-id]').forEach(el => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const id = el.getAttribute('data-svg-id');
+          const label = el.getAttribute('data-svg-label');
+          if (state.activeMode === 'timeline') {
+            const order = ['done', 'active', 'risk'];
+            const cur = state.timelineStatus[id] || 'active';
+            state.timelineStatus[id] = order[(order.indexOf(cur) + 1) % order.length];
+          } else if (state.activeMode === 'editorial' && id.startsWith('tok-')) {
+            state.edActiveToken = Number(id.replace('tok-', ''));
+          }
+          selectEntity(id, label);
+        });
+      });
+    }
+
+    // 1. SIMULATION SVG
+    function buildSimulationSvg() {
+      const reqs = state.simTraffic; // k/s
+      const hit = state.simCacheHit / 100;
+      const cacheLoad = Math.round(reqs * hit);
+      const dbLoad = Math.round(reqs * (1 - hit));
+      const dbCpu = Math.min(100, Math.round((dbLoad / 22) * 100));
+      const dbOverloaded = dbCpu >= 75;
+      const p99 = Math.round(12 + (dbOverloaded ? (dbCpu - 65) * 4.5 : dbCpu * 0.4));
+
+      const nodeBox = (id, label, x, y, w, h, line1, line2, warn) => {
+        const hi = isHighlighted(id);
+        return `
+          <g class="svg-node" data-svg-id="${id}" data-svg-label="${label}">
+            ${warn ? `<ellipse cx="${x + w/2}" cy="${y + h/2}" rx="${w/2 + 16}" ry="${h/2 + 14}" fill="none" stroke="#C05800" stroke-width="3" stroke-dasharray="10 4" class="pulse-ring" />` : ''}
+            <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="18" fill="#FFFFFF"
+              stroke="${hi || warn ? '#C05800' : '#713600'}" stroke-width="${hi || warn ? '2.5' : '1.4'}"
+              filter="drop-shadow(0 4px 10px rgba(56,36,13,0.08))" />
+            <text x="${x + 16}" y="${y + 28}" font-size="14" font-weight="600" fill="#38240D">${label}</text>
+            <text x="${x + 16}" y="${y + 49}" font-size="12" font-family="JetBrains Mono, monospace" fill="${warn ? '#C05800' : '#713600'}">${line1}</text>
+            <text x="${x + 16}" y="${y + 68}" font-size="11" font-family="JetBrains Mono, monospace" fill="#38240D" opacity="0.72">${line2}</text>
+          </g>`;
+      };
+
+      return `
+        <svg id="activeCanvasSvg" viewBox="0 0 720 420" class="w-full max-w-[760px] h-auto">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#713600" />
+            </marker>
+          </defs>
+
+          <!-- Connectors -->
+          <path d="M 175 210 L 250 210" stroke="#713600" stroke-width="2" fill="none" marker-end="url(#arr)" />
+          <path d="M 415 190 C 455 190, 455 115, 505 115" stroke="#713600" stroke-width="2" fill="none" marker-end="url(#arr)" />
+          <path d="M 415 230 C 455 230, 455 305, 505 305" stroke="${dbOverloaded ? '#C05800' : '#713600'}" stroke-width="${dbOverloaded ? '2.6' : '2'}" fill="none" marker-end="url(#arr)" />
+
+          <!-- Espresso Edge Pills -->
+          <rect x="184" y="196" width="56" height="22" rx="11" fill="#38240D" />
+          <text x="212" y="211" text-anchor="middle" font-size="10.5" font-family="JetBrains Mono, monospace" fill="#FDFBD4">${reqs}k/s</text>
+
+          <rect x="424" y="114" width="66" height="22" rx="11" fill="#38240D" />
+          <text x="457" y="129" text-anchor="middle" font-size="10.5" font-family="JetBrains Mono, monospace" fill="#FDFBD4">${state.simCacheHit}% hit</text>
+
+          <rect x="422" y="284" width="70" height="22" rx="11" fill="${dbOverloaded ? '#C05800' : '#38240D'}" />
+          <text x="457" y="299" text-anchor="middle" font-size="10.5" font-family="JetBrains Mono, monospace" fill="#FDFBD4">${dbLoad}k miss</text>
+
+          <!-- Nodes -->
+          ${nodeBox('sim-client', 'Client App', 25, 168, 150, 84, `${reqs}k req/s`, `p99: ${p99} ms`, false)}
+          ${nodeBox('sim-api', 'API Gateway', 255, 168, 160, 84, `Load: ${Math.min(100, Math.round(reqs * 0.85))}%`, 'Auto-scaling OK', false)}
+          ${nodeBox('sim-cache', 'Redis Cache', 510, 72, 175, 84, `${cacheLoad}k ops/s`, 'Latency: 1.4 ms', false)}
+          ${nodeBox('sim-db', 'PostgreSQL', 510, 262, 175, 84, `CPU: ${dbCpu}%`, dbOverloaded ? 'BOTTLENECK!' : 'Healthy pool', dbOverloaded)}
+        </svg>`;
+    }
+
+    // 2. EDITORIAL EXPLORABLE SVG
+    function buildEditorialSvg() {
+      const T = state.edTemp;
+      const row = ED_LOGITS[state.edActiveToken];
+      const exps = row.map(v => Math.exp(v / T));
+      const sum = exps.reduce((a, b) => a + b, 0);
+      const weights = exps.map(e => e / sum);
+
+      const leftTokens = ED_TOKENS.map((t, i) => {
+        const y = 105 + i * 66;
+        const active = i === state.edActiveToken;
+        return `
+          <g class="svg-node" data-svg-id="tok-${i}" data-svg-label='Token: "${t}"'>
+            <rect x="330" y="${y}" width="84" height="40" rx="20" fill="${active ? '#38240D' : '#FFFFFF'}" stroke="#713600" stroke-width="${active ? '2' : '1.3'}" />
+            <text x="372" y="${y + 25}" text-anchor="middle" font-size="13" font-weight="600" fill="${active ? '#FDFBD4' : '#38240D'}">"${t}"</text>
+          </g>`;
+      }).join('');
+
+      const rightTokens = ED_TOKENS.map((t, j) => {
+        const y = 105 + j * 66;
+        const w = weights[j];
+        const pct = Math.round(w * 100);
+        const srcY = 125 + state.edActiveToken * 66;
+        const dstY = y + 20;
+        return `
+          <path d="M 414 ${srcY} C 480 ${srcY}, 480 ${dstY}, 548 ${dstY}" fill="none" stroke="#C05800" stroke-width="${Math.max(1.2, w * 11)}" opacity="${Math.max(0.18, w)}" />
+          <g class="svg-node" data-svg-id="tok-${j}" data-svg-label='Token: "${t}"'>
+            <rect x="550" y="${y}" width="132" height="40" rx="20" fill="#FFFFFF" stroke="${w > 0.35 ? '#C05800' : '#713600'}" stroke-width="${w > 0.35 ? '2.2' : '1.2'}" />
+            <text x="588" y="${y + 25}" text-anchor="middle" font-size="13" font-weight="600" fill="#38240D">"${t}"</text>
+            <rect x="626" y="${y + 9}" width="46" height="22" rx="11" fill="${w > 0.35 ? '#C05800' : '#38240D'}" />
+            <text x="649" y="${y + 24}" text-anchor="middle" font-size="10.5" font-family="JetBrains Mono, monospace" fill="#FDFBD4">${pct}%</text>
+          </g>`;
+      }).join('');
+
+      return `
+        <svg id="activeCanvasSvg" viewBox="0 0 720 410" class="w-full max-w-[760px] h-auto">
+          <!-- Left Editorial Prose Column (Pretext-style exact line layout) -->
+          <rect x="24" y="34" width="278" height="342" rx="20" fill="#FFFFFF" stroke="rgba(113,54,0,0.16)" stroke-width="1.2" />
+          <text x="44" y="68" font-size="11" font-family="JetBrains Mono, monospace" font-weight="600" fill="#C05800">EXPLORABLE SHEET · PRETEXT</text>
+          <text x="44" y="96" font-size="18" font-weight="700" fill="#38240D">Scaled Dot-Product</text>
+          <text x="44" y="118" font-size="18" font-weight="700" fill="#38240D">Self-Attention</text>
+          <text x="44" y="148" font-size="12.5" fill="#38240D" opacity="0.85">Each query token scores every</text>
+          <text x="44" y="167" font-size="12.5" fill="#38240D" opacity="0.85">key token, then divides by T</text>
+          <text x="44" y="186" font-size="12.5" fill="#38240D" opacity="0.85">before applying softmax.</text>
+
+          <rect x="44" y="208" width="238" height="44" rx="12" fill="rgba(113,54,0,0.08)" />
+          <text x="163" y="235" text-anchor="middle" font-size="12.5" font-family="JetBrains Mono, monospace" font-weight="600" fill="#38240D">softmax( Q·Kᵀ / T = ${T.toFixed(1)} )</text>
+
+          <text x="44" y="280" font-size="12.5" fill="#38240D" opacity="0.85">Currently inspecting query</text>
+          <text x="44" y="299" font-size="12.5" font-weight="600" fill="#C05800">"${ED_TOKENS[state.edActiveToken]}" → ${T < 0.7 ? 'Sharp focus' : T > 1.3 ? 'Diffuse blend' : 'Balanced weights'}</text>
+          <text x="44" y="330" font-size="11.5" fill="#713600">Click any token pill on the right</text>
+          <text x="44" y="347" font-size="11.5" fill="#713600">to re-route attention curves.</text>
+
+          <!-- Right Interactive Token Attention Graph -->
+          <text x="372" y="82" text-anchor="middle" font-size="11" font-family="JetBrains Mono, monospace" font-weight="600" fill="#713600">QUERY</text>
+          <text x="616" y="82" text-anchor="middle" font-size="11" font-family="JetBrains Mono, monospace" font-weight="600" fill="#713600">KEYS · WEIGHT</text>
+          ${rightTokens}
+          ${leftTokens}
+        </svg>`;
+    }
+
+    // 3. CODE & ALGORITHM STEPPER SVG
+    function buildStepperSvg() {
+      const step = BS_STEPS[state.bsStep];
+      const cells = BS_ARRAY.map((val, idx) => {
+        const x = 44 + idx * 78;
+        const y = 135;
+        const out = idx < step.l || idx > step.r;
+        const isMid = idx === step.m;
+        const found = isMid && val === 42;
+        const hi = isHighlighted(`cell-${idx}`);
+
+        let pointers = '';
+        if (idx === step.l) {
+          pointers += `<rect x="${x + 14}" y="${y - 34}" width="36" height="22" rx="11" fill="#713600" /><text x="${x + 32}" y="${y - 19}" text-anchor="middle" font-size="11" font-family="JetBrains Mono, monospace" fill="#FDFBD4">L</text>`;
+        }
+        if (idx === step.r) {
+          pointers += `<rect x="${x + 14}" y="${y + 78}" width="36" height="22" rx="11" fill="#38240D" /><text x="${x + 32}" y="${y + 93}" text-anchor="middle" font-size="11" font-family="JetBrains Mono, monospace" fill="#FDFBD4">R</text>`;
+        }
+        if (isMid) {
+          pointers += `<rect x="${x + 8}" y="${y - 62}" width="48" height="22" rx="11" fill="#C05800" /><text x="${x + 32}" y="${y - 47}" text-anchor="middle" font-size="11" font-family="JetBrains Mono, monospace" font-weight="600" fill="#FDFBD4">MID</text>`;
+        }
+
+        return `
+          <g class="svg-node" data-svg-id="cell-${idx}" data-svg-label="arr[${idx}] = ${val}" opacity="${out ? '0.32' : '1'}">
+            ${pointers}
+            <rect x="${x}" y="${y}" width="64" height="64" rx="16"
+              fill="${found ? '#C05800' : isMid ? '#FFF6E5' : '#FFFFFF'}"
+              stroke="${hi || isMid ? '#C05800' : '#713600'}" stroke-width="${isMid || hi ? '2.5' : '1.4'}" />
+            <text x="${x + 32}" y="${y + 38}" text-anchor="middle" font-size="18" font-weight="700" font-family="JetBrains Mono, monospace" fill="${found ? '#FDFBD4' : '#38240D'}">${val}</text>
+            <text x="${x + 32}" y="${y + 56}" text-anchor="middle" font-size="10" font-family="JetBrains Mono, monospace" fill="${found ? '#FDFBD4' : '#713600'}">[${idx}]</text>
+          </g>`;
+      }).join('');
+
+      const codeLines = [
+        '1  while (L <= R) {',
+        '2    mid = Math.floor((L + R) / 2);',
+        '3    if (arr[mid] < 42) L = mid + 1;',
+        '4    else if (arr[mid] === 42) return mid;',
+        '5  } // Done: index 5'
+      ];
+
+      const codeSvg = codeLines.map((ln, i) => {
+        const active = (i + 1) === step.line;
+        const y = 278 + i * 22;
+        return `
+          ${active ? `<rect x="54" y="${y - 15}" width="370" height="21" rx="6" fill="rgba(192,88,0,0.16)" />` : ''}
+          <text x="64" y="${y}" font-size="12" font-family="JetBrains Mono, monospace" font-weight="${active ? '600' : '400'}" fill="${active ? '#C05800' : '#38240D'}">${ln}</text>`;
+      }).join('');
+
+      return `
+        <svg id="activeCanvasSvg" viewBox="0 0 700 410" class="w-full max-w-[760px] h-auto">
+          <text x="44" y="42" font-size="12" font-family="JetBrains Mono, monospace" font-weight="600" fill="#713600">SORTED ARRAY · TARGET = 42</text>
+          ${cells}
+
+          <!-- Synchronized Code + Step Note Card -->
+          <rect x="44" y="250" width="612" height="142" rx="20" fill="#FFFFFF" stroke="rgba(113,54,0,0.18)" stroke-width="1.3" />
+          ${codeSvg}
+          <rect x="442" y="268" width="198" height="106" rx="14" fill="rgba(113,54,0,0.07)" />
+          <text x="456" y="290" font-size="11" font-family="JetBrains Mono, monospace" font-weight="600" fill="#C05800">STEP ${state.bsStep + 1} INSIGHT</text>
+          <foreignObject x="456" y="298" width="172" height="72">
+            <div xmlns="http://www.w3.org/1999/xhtml" style="font-family: Inter, sans-serif; font-size: 12px; line-height: 1.45; color: #38240D;">${step.note}</div>
+          </foreignObject>
+        </svg>`;
+    }
+
+    // 4. SPATIAL DECISION MATRIX SVG
+    function buildDecisionSvg() {
+      const wScale = state.decScaleWeight / 100;
+      const wSpeed = 1 - wScale;
+
+      const scored = DEC_OPTIONS.map(o => ({
+        ...o,
+        score: Math.round(o.speed * wSpeed + o.scale * wScale)
+      }));
+      const topScore = Math.max(...scored.map(s => s.score));
+
+      const cards = scored.map(o => {
+        // x: speed (0..100) -> 90..600, y: scale (0..100) -> 330..75
+        const cx = 95 + (o.speed / 100) * 510;
+        const cy = 345 - (o.scale / 100) * 265;
+        const winner = o.score === topScore;
+        const hi = isHighlighted(o.id);
+
+        return `
+          <g class="svg-node" data-svg-id="${o.id}" data-svg-label="${o.label}">
+            ${winner ? `<ellipse cx="${cx}" cy="${cy}" rx="84" ry="38" fill="none" stroke="#C05800" stroke-width="2.8" stroke-dasharray="8 4" />` : ''}
+            <rect x="${cx - 72}" y="${cy - 28}" width="144" height="56" rx="16" fill="#FFFFFF"
+              stroke="${winner || hi ? '#C05800' : '#713600'}" stroke-width="${winner || hi ? '2.4' : '1.3'}"
+              filter="drop-shadow(0 4px 10px rgba(56,36,13,0.08))" />
+            <text x="${cx - 58}" y="${cy - 5}" font-size="13" font-weight="700" fill="#38240D">${o.label}</text>
+            <text x="${cx - 58}" y="${cy + 15}" font-size="10.5" fill="#713600">${o.tag}</text>
+            <rect x="${cx + 30}" y="${cy - 20}" width="34" height="20" rx="10" fill="${winner ? '#C05800' : '#38240D'}" />
+            <text x="${cx + 47}" y="${cy - 6}" text-anchor="middle" font-size="10.5" font-family="JetBrains Mono, monospace" font-weight="600" fill="#FDFBD4">${o.score}</text>
+          </g>`;
+      }).join('');
+
+      return `
+        <svg id="activeCanvasSvg" viewBox="0 0 700 410" class="w-full max-w-[760px] h-auto">
+          <!-- Quadrant Grid -->
+          <rect x="65" y="42" width="590" height="328" rx="22" fill="rgba(255,255,255,0.65)" stroke="rgba(113,54,0,0.16)" />
+          <line x1="360" y1="42" x2="360" y2="370" stroke="rgba(113,54,0,0.22)" stroke-dasharray="5 5" />
+          <line x1="65" y1="206" x2="655" y2="206" stroke="rgba(113,54,0,0.22)" stroke-dasharray="5 5" />
+
+          <!-- Quadrant Labels -->
+          <text x="82" y="66" font-size="10.5" font-family="JetBrains Mono, monospace" fill="#713600" opacity="0.7">ENTERPRISE HEAVY</text>
+          <text x="638" y="66" text-anchor="end" font-size="10.5" font-family="JetBrains Mono, monospace" font-weight="600" fill="#C05800">SWEET SPOT ★</text>
+          <text x="360" y="394" text-anchor="middle" font-size="12" font-weight="600" fill="#38240D">Ship Speed →</text>
+          <text x="26" y="206" text-anchor="middle" font-size="12" font-weight="600" fill="#38240D" transform="rotate(-90 26 206)">Scale Ceiling →</text>
+
+          ${cards}
+        </svg>`;
+    }
+
+    // 5. INTERACTIVE WIREFRAME SVG
+    function buildWireframeSvg() {
+      const compact = state.wfCompact;
+      const block = (id, label, x, y, w, h, inner) => {
+        const hi = isHighlighted(id);
+        return `
+          <g class="svg-node" data-svg-id="${id}" data-svg-label="${label}">
+            <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" fill="${hi ? '#FFF6E5' : '#FFFFFF'}"
+              stroke="${hi ? '#C05800' : '#713600'}" stroke-width="${hi ? '2.4' : '1.4'}" stroke-dasharray="${hi ? 'none' : '4 2'}" />
+            ${inner}
+          </g>`;
+      };
+
+      return `
+        <svg id="activeCanvasSvg" viewBox="0 0 700 420" class="w-full max-w-[740px] h-auto">
+          <!-- Sketchy Phone Shell -->
+          <rect x="225" y="18" width="250" height="384" rx="34" fill="#FFFFFF" stroke="#38240D" stroke-width="2.5" filter="drop-shadow(0 8px 20px rgba(56,36,13,0.1))" />
+          <rect x="315" y="30" width="70" height="6" rx="3" fill="rgba(56,36,13,0.2)" />
+
+          ${block('wf-hero', 'Greeting Header', 243, 50, 214, 54, `
+            <text x="257" y="73" font-size="13" font-weight="700" fill="#38240D">Good Evening, Parag</text>
+            <text x="257" y="91" font-size="10.5" fill="#713600">4-day streak · Ready to move</text>
+          `)}
+
+          ${block('wf-ring', 'Activity Ring', 243, 116, 214, compact ? 92 : 124, `
+            <circle cx="294" cy="${compact ? 162 : 178}" r="${compact ? 28 : 36}" fill="none" stroke="rgba(113,54,0,0.15)" stroke-width="8" />
+            <circle cx="294" cy="${compact ? 162 : 178}" r="${compact ? 28 : 36}" fill="none" stroke="#C05800" stroke-width="8" stroke-dasharray="145 220" stroke-linecap="round" />
+            <text x="294" y="${compact ? 166 : 183}" text-anchor="middle" font-size="13" font-weight="700" fill="#38240D">74%</text>
+            <text x="346" y="${compact ? 156 : 170}" font-size="12" font-weight="600" fill="#38240D">460 / 620 kcal</text>
+            <text x="346" y="${compact ? 174 : 190}" font-size="10.5" fill="#713600">32 min active</text>
+          `)}
+
+          ${block('wf-cta', 'Quick Start CTA', 243, compact ? 220 : 252, 214, 52, `
+            <rect x="255" y="${compact ? 230 : 262}" width="190" height="32" rx="16" fill="#38240D" />
+            <text x="350" y="${compact ? 250 : 282}" text-anchor="middle" font-size="12" font-weight="600" fill="#FDFBD4">Start 20-Min Run →</text>
+          `)}
+
+          ${block('wf-nav', 'Bottom Nav', 243, 338, 214, 44, `
+            <text x="278" y="364" text-anchor="middle" font-size="11" font-weight="700" fill="#C05800">Home</text>
+            <text x="350" y="364" text-anchor="middle" font-size="11" fill="#713600">Plans</text>
+            <text x="422" y="364" text-anchor="middle" font-size="11" fill="#713600">Stats</text>
+          `)}
+
+          <!-- Side Annotation Callouts -->
+          <path d="M 465 170 C 505 170, 510 135, 540 135" fill="none" stroke="#C05800" stroke-width="1.8" stroke-dasharray="4 3" />
+          <text x="548" y="132" font-size="11.5" font-weight="600" fill="#C05800">Click any block</text>
+          <text x="548" y="148" font-size="11" fill="#713600">to critique or swap</text>
+        </svg>`;
+    }
+
+    // 6. LIVING TIMELINE SVG
+    function buildTimelineSvg() {
+      // Compute downstream risk propagation
+      const blocked = new Set();
+      MILESTONES.forEach(m => {
+        if (state.timelineStatus[m.id] === 'risk') blocked.add(m.id);
+        if (m.deps.some(d => blocked.has(d))) blocked.add(m.id);
+      });
+
+      const weekCols = [1, 2, 3, 4, 5, 6].map((w, i) => {
+        const x = 155 + i * 86;
+        return `
+          <line x1="${x}" y1="54" x2="${x}" y2="365" stroke="rgba(113,54,0,0.15)" stroke-dasharray="4 4" />
+          <text x="${x + 43}" y="42" text-anchor="middle" font-size="11.5" font-family="JetBrains Mono, monospace" font-weight="600" fill="#713600">W${w}</text>`;
+      }).join('');
+
+      const depPaths = MILESTONES.flatMap(m => m.deps.map(depId => {
+        const src = MILESTONES.find(x => x.id === depId);
+        const x1 = 155 + (src.start + src.span) * 86;
+        const y1 = 84 + src.row * 58;
+        const x2 = 155 + m.start * 86;
+        const y2 = 84 + m.row * 58;
+        const isRisk = blocked.has(depId);
+        return `<path d="M ${x1} ${y1} C ${x1 + 22} ${y1}, ${x2 - 22} ${y2}, ${x2} ${y2}" fill="none" stroke="${isRisk ? '#C05800' : '#713600'}" stroke-width="${isRisk ? '2.4' : '1.5'}" opacity="${isRisk ? '1' : '0.65'}" />`;
+      })).join('');
+
+      const bars = MILESTONES.map(m => {
+        const x = 155 + m.start * 86;
+        const w = m.span * 86;
+        const y = 66 + m.row * 58;
+        const st = state.timelineStatus[m.id];
+        const isBlocked = blocked.has(m.id);
+        const fill = isBlocked ? '#C05800' : st === 'done' ? '#38240D' : '#713600';
+        const badge = st === 'risk' ? 'AT RISK' : isBlocked ? 'BLOCKED' : st.toUpperCase();
+        const hi = isHighlighted(m.id);
+
+        return `
+          <text x="142" y="${y + 22}" text-anchor="end" font-size="12" font-weight="600" fill="#38240D">${m.label}</text>
+          <g class="svg-node" data-svg-id="${m.id}" data-svg-label="${m.label}">
+            <rect x="${x}" y="${y}" width="${w}" height="36" rx="18" fill="${fill}" stroke="${hi ? '#FDFBD4' : 'none'}" stroke-width="2.5" />
+            <text x="${x + w/2}" y="${y + 22}" text-anchor="middle" font-size="10.5" font-family="JetBrains Mono, monospace" font-weight="600" fill="#FDFBD4">${badge}</text>
+          </g>`;
+      }).join('');
+
+      return `
+        <svg id="activeCanvasSvg" viewBox="0 0 700 390" class="w-full max-w-[760px] h-auto">
+          ${weekCols}
+          ${depPaths}
+          ${bars}
+        </svg>`;
+    }
+
+    // 7. VOICE + WHITEBOARD TUTOR SVG
+    function buildWhiteboardSvg() {
+      const f = state.wbFreq;
+      const fc = 159.15; // 1 / (2 * pi * 1000 * 1e-6)
+      const gain = 1 / Math.sqrt(1 + Math.pow(f / fc, 2));
+      const gainPct = Math.round(gain * 100);
+      const step = TUTOR_STEPS[state.wbTutorStep];
+
+      // Build mini Bode curve
+      let pts = '';
+      for (let i = 0; i <= 40; i++) {
+        const freq = 20 + (i / 40) * 1480;
+        const g = 1 / Math.sqrt(1 + Math.pow(freq / fc, 2));
+        const px = 445 + (i / 40) * 215;
+        const py = 248 - g * 125;
+        pts += `${px.toFixed(1)},${py.toFixed(1)} `;
+      }
+      const curX = 445 + ((f - 20) / 1480) * 215;
+      const curY = 248 - gain * 125;
+
+      return `
+        <svg id="activeCanvasSvg" viewBox="0 0 700 400" class="w-full max-w-[760px] h-auto">
+          <!-- Circuit Wire Path -->
+          <text x="52" y="144" font-size="13" font-family="JetBrains Mono, monospace" font-weight="700" fill="#38240D">Vin</text>
+          <line x1="84" y1="140" x2="145" y2="140" stroke="#38240D" stroke-width="2.4" stroke-linecap="round" />
+
+          <!-- Resistor Zig-Zag -->
+          <g class="svg-node" data-svg-id="rc-r" data-svg-label="Resistor (1kΩ)">
+            ${step.target === 'rc-r' ? `<ellipse cx="195" cy="140" rx="58" ry="30" fill="none" stroke="#C05800" stroke-width="2.8" class="pulse-ring" />` : ''}
+            <path d="M 145 140 L 155 124 L 170 156 L 185 124 L 200 156 L 215 124 L 230 156 L 240 140" fill="none" stroke="#38240D" stroke-width="2.5" stroke-linejoin="round" />
+            <text x="192" y="106" text-anchor="middle" font-size="12" font-family="JetBrains Mono, monospace" font-weight="600" fill="#713600">R = 1 kΩ</text>
+          </g>
+
+          <line x1="240" y1="140" x2="365" y2="140" stroke="#38240D" stroke-width="2.4" />
+          <circle cx="300" cy="140" r="4.5" fill="#38240D" />
+
+          <!-- Capacitor Branch -->
+          <line x1="300" y1="140" x2="300" y2="196" stroke="#38240D" stroke-width="2.4" />
+          <g class="svg-node" data-svg-id="rc-c" data-svg-label="Capacitor (1µF)">
+            ${step.target === 'rc-c' ? `<ellipse cx="300" cy="206" rx="46" ry="34" fill="none" stroke="#C05800" stroke-width="2.8" class="pulse-ring" />` : ''}
+            <line x1="276" y1="196" x2="324" y2="196" stroke="#38240D" stroke-width="3" />
+            <line x1="276" y1="212" x2="324" y2="212" stroke="#38240D" stroke-width="3" />
+            <text x="234" y="210" text-anchor="end" font-size="12" font-family="JetBrains Mono, monospace" font-weight="600" fill="#C05800">C = 1 µF</text>
+          </g>
+          <line x1="300" y1="212" x2="300" y2="262" stroke="#38240D" stroke-width="2.4" />
+          <line x1="284" y1="262" x2="316" y2="262" stroke="#38240D" stroke-width="2.4" />
+          <line x1="292" y1="270" x2="308" y2="270" stroke="#38240D" stroke-width="2" />
+
+          <!-- Vout Node -->
+          <g class="svg-node" data-svg-id="rc-vout" data-svg-label="Vout Gain">
+            ${step.target === 'rc-vout' ? `<ellipse cx="386" cy="140" rx="34" ry="26" fill="none" stroke="#C05800" stroke-width="2.8" class="pulse-ring" />` : ''}
+            <circle cx="368" cy="140" r="6" fill="#C05800" />
+            <text x="382" y="145" font-size="13" font-family="JetBrains Mono, monospace" font-weight="700" fill="#C05800">Vout</text>
+          </g>
+
+          <!-- Live Frequency Response Curve Card -->
+          <rect x="430" y="74" width="245" height="202" rx="20" fill="#FFFFFF" stroke="rgba(113,54,0,0.18)" />
+          <text x="448" y="100" font-size="11" font-family="JetBrains Mono, monospace" font-weight="600" fill="#713600">GAIN RESPONSE · ${gainPct}%</text>
+          <polyline points="${pts}" fill="none" stroke="#713600" stroke-width="2.4" />
+          <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="6" fill="#C05800" />
+          <text x="448" y="264" font-size="10.5" font-family="JetBrains Mono, monospace" fill="#713600">20 Hz</text>
+          <text x="656" y="264" text-anchor="end" font-size="10.5" font-family="JetBrains Mono, monospace" fill="#713600">1500 Hz</text>
+
+          <!-- Voice Tutor Live Callout Pill -->
+          <rect x="44" y="306" width="630" height="66" rx="33" fill="#38240D" />
+          <g transform="translate(76, 339)">
+            <rect x="0" y="-10" width="4" height="20" rx="2" fill="#FDFBD4" class="wave-bar" />
+            <rect x="8" y="-14" width="4" height="28" rx="2" fill="#C05800" class="wave-bar" style="animation-delay:0.15s" />
+            <rect x="16" y="-8" width="4" height="16" rx="2" fill="#FDFBD4" class="wave-bar" style="animation-delay:0.3s" />
+            <rect x="24" y="-12" width="4" height="24" rx="2" fill="#C05800" class="wave-bar" style="animation-delay:0.45s" />
+          </g>
+          <text x="124" y="334" font-size="12" font-family="JetBrains Mono, monospace" font-weight="600" fill="#FDFBD4">${step.title}</text>
+          <text x="124" y="354" font-size="12.5" fill="#FDFBD4" opacity="0.88">${step.text}</text>
+        </svg>`;
+    }
+
+    // =========================================================================
+    // GLOBAL EVENTS & INIT
+    // =========================================================================
+    function renderAll() {
+      renderTabs();
+      renderChat();
+      renderCanvasHud();
+      renderCanvasStage();
+    }
+
+    // Floating node action toolbar
+    document.querySelectorAll('[data-node-action]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!state.selectedEntity) return;
+        const action = btn.dataset.nodeAction;
+        const target = state.selectedEntity.label;
+        const userMsg = `${action} "${target}"`;
+        const replyMap = {
+          Explain: `Here is how ${target} fits into the active canvas: it acts as a primary anchor whose state propagates across connected nodes in real time.`,
+          Expand: `Expanded ${target} into sub-components and synced its Pretext bounding box so neighboring elements reflow cleanly.`,
+          Critique: `Watch-out on ${target}: under peak load or tight constraints, this node is your highest-leverage bottleneck to optimize next.`,
+          Ask: `Focused on ${target}. Tell me what constraint or change you want to apply to it!`
+        };
+        if (action === 'Ask') {
+          document.getElementById('chatInput').focus();
+          showToast(`Composer focused on ${target}`);
+        } else {
+          pushChatExchange(userMsg, replyMap[action]);
+        }
+      });
+    });
+
+    // Chat form submit
+    document.getElementById('chatForm').addEventListener('submit', e => {
+      e.preventDefault();
+      const input = document.getElementById('chatInput');
+      const val = input.value.trim();
+      if (!val) return;
+      const focusPrefix = state.selectedEntity ? `[${state.selectedEntity.label}] ` : '';
+      input.value = '';
+      pushChatExchange(
+        focusPrefix + val,
+        `Updated the ${getModeConfig().label} canvas in response to "${val}". Try adjusting the top canvas controls or clicking another node to keep iterating.`
+      );
+    });
+
+    // Export current SVG
+    document.getElementById('exportSvgBtn').addEventListener('click', () => {
+      const svg = document.getElementById('activeCanvasSvg');
+      if (!svg) return;
+      const blob = new Blob([svg.outerHTML], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vishwakarma-${state.activeMode}.svg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`Exported vishwakarma-${state.activeMode}.svg`);
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

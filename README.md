@@ -18,3 +18,14 @@ Instead of burying ideas in a linear 1D chat scroll, Vishwakarma pairs a tethere
 - `docs/purpose.md` — Responsibility map for every plugin and frontend component
 - `docs/rules.md` — Engineering, harness, SVG, and design guardrails
 - `docs/TODO.md` — Phased build checklist
+- `docs/SYSTEM_DESIGN.md` — State persistence, HTTP/RPC/tool APIs, credentials, and security model
+- `docs/WORKFLOW.md` — Task loop, quality gate, and verification commands
+- `docs/DECISIONS.md` — Chronological log of architectural and engineering decisions
+- `docs/showcase.html` — Standalone interactive mockup of the intended canvas UI (open directly in a browser)
+
+## Getting Started
+```bash
+pnpm setup:harness   # clone + build the pinned DeepSeek Harness (needs bash on Windows)
+pnpm install
+pnpm dev:web         # Next.js dev server on http://localhost:3000
+```
