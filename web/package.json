@@ -18,6 +18,7 @@
     "@deepseek-ai/dsh-sdk-client": "link:../harness/packages/sdk/client",
     "@deepseek-ai/dsh-session": "link:../harness/packages/core/session",
     "d3": "^7.9.2",
+    "dompurify": "^3.5.1",
     "elkjs": "^0.12.2",
     "immer": "^10.1.1",
     "lucide-react": "^0.474.0",
@@ -25,8 +26,8 @@
     "next": "^15.1.6",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "zod": "^4.6.6",
     "yaml": "^2.9.0",
+    "zod": "^4.6.6",
     "zustand": "^5.0.3"
   },
   "devDependencies": {
