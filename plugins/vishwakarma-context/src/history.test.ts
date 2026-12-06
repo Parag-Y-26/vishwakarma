@@ -45,6 +45,10 @@ describe('raw canvas history compaction', () => {
     expect(latestCall?.type).toBe('tool-call');
     expect(newAssistant?.content[1]).toMatchObject({ arguments: latestCall?.type === 'tool-call' ? latestCall.arguments : undefined });
     expect(newResult).toBe(messages[4]);
+
+    const secondPass = compactRawCanvasPatches(compacted);
+    expect(secondPass[0]).toBe(compacted[0]);
+    expect(secondPass[1]).toBe(compacted[1]);
   });
 
   it('leaves ordinary and single-canvas-exchange history unchanged', () => {

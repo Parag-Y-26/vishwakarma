@@ -1,13 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent';
-import { createUserMessage } from '@deepseek-ai/dsh-llm';
+import { createUserMessage, freezeMessage, type Message } from '@deepseek-ai/dsh-llm';
+import { deriveEventMessage, type SessionSeq } from '@deepseek-ai/dsh-session';
 import type {} from '../../vishwakarma-canvas/src/types.ts';
 import { renderCanonicalSceneSummary } from '../../vishwakarma-canvas/src/scene.ts';
 import { compactRawCanvasPatches } from './history.ts';
 
 export const name = 'vishwakarma-context';
-export const inject = ['agents', 'canvas', 'llm'];
+export const inject = ['agents', 'canvas', 'sessions'];
 
 const SOURCE = 'vishwakarma-context';
 
@@ -43,9 +44,31 @@ export function apply(ctx: Context, config: Config = {}): void {
     throw new RangeError('vishwakarma-context summaryMaxChars must be an integer of at least 2');
   }
 
-  ctx.on('llm/stream', (options, next) => {
-    options.messages = compactRawCanvasPatches(options.messages);
-    return next();
+  ctx.sessions.registerMessageProjection({
+    type: 'canvas/updated',
+    project(_event, context) {
+      const surfaceSeqs: SessionSeq[] = [];
+      const currentMessages: Message[] = [];
+      for (const seq of context.nodes) {
+        const source = context.events[seq - context.baseSeq];
+        if (!source) continue;
+        const message = deriveEventMessage(source, context.messages);
+        if (!message) continue;
+        surfaceSeqs.push(seq);
+        currentMessages.push(message);
+      }
+      const compacted = compactRawCanvasPatches(currentMessages);
+      const updates = new Map<SessionSeq, Message>();
+      for (let index = 0; index < surfaceSeqs.length; index += 1) {
+        const nextMessage = compacted[index];
+        const prevMessage = currentMessages[index];
+        const seq = surfaceSeqs[index];
+        if (seq !== undefined && nextMessage !== undefined && nextMessage !== prevMessage) {
+          updates.set(seq, freezeMessage(nextMessage));
+        }
+      }
+      return updates;
+    },
   });
 
   ctx.on('agent/pre-step', async ({ agent, signal }, next): Promise<PreStepDecision> => {

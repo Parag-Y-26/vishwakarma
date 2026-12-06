@@ -5,10 +5,13 @@ import { loadSurfaceSkill, SURFACE_DEFINITIONS } from './catalog.ts';
 
 /** Owns one active runtime skill registration per surface controller. */
 export class SurfaceSkillController {
+  private readonly ctx: Context;
   private surface: SurfaceType | undefined;
   private unregister: (() => void) | undefined;
 
-  constructor(private readonly ctx: Context) {}
+  constructor(ctx: Context) {
+    this.ctx = ctx;
+  }
 
   activeSurface(): SurfaceType | undefined {
     return this.surface;

@@ -54,6 +54,9 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: link:../../harness/packages/llm/llm
         version: link:../../harness/packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: link:../../harness/packages/core/session
+        version: link:../../harness/packages/core/session
       '@deepseek-ai/schemastery':
         specifier: link:../../harness/vendor/schemastery
         version: link:../../harness/vendor/schemastery

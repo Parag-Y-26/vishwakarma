@@ -8,11 +8,16 @@ import { streamProvider } from './stream.ts';
 
 /** Multi-provider DSH adapter backed by direct Vercel LanguageModelV4 streams. */
 export class VercelAiSdkAdapter extends LlmAdapter {
+  private readonly ctx: Context;
+  private readonly profiles: () => ReadonlyMap<ProviderId, ResolvedProviderProfile>;
+
   constructor(
-    private readonly ctx: Context,
-    private readonly profiles: () => ReadonlyMap<ProviderId, ResolvedProviderProfile>,
+    ctx: Context,
+    profiles: () => ReadonlyMap<ProviderId, ResolvedProviderProfile>,
   ) {
     super();
+    this.ctx = ctx;
+    this.profiles = profiles;
   }
 
   override providerInfo(provider: string): LlmProviderInfo {

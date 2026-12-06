@@ -26,7 +26,7 @@ Instead of rebuilding agent plumbing from scratch, Vishwakarma mounts dedicated 
 2. **Free Time-Travel & Multiverse Forking (`packages/session/`, `packages/deliverables/`):** Every `update_canvas` patch is persisted as a turn deliverable in `dsh`'s append-only session log. Clicking a past turn replays the exact canvas; clicking **Fork** branches a parallel architecture without losing history.
 3. **Grounded Visual Intelligence (`packages/fs/`, `packages/lsp/`, `packages/web/`, `packages/mcp/`):** Real codebase imports/types drive accurate Blueprints, while live web/MCP research grounds 2×2 Decision Matrices with real benchmarks.
 4. **Parallel Architect + Critic Subagents (`packages/subagent/`, `packages/team/`):** Clicking `Critique` on a node spawns a background Critique Subagent that stress-tests bottlenecks and draws burnt-amber `perfect-freehand` warning circles directly on the canvas; a Declutter Subagent auto-groups crowded graphs (>12 nodes).
-5. **50-Turn Token Efficiency (`packages/context/`, `packages/compaction/`):** A Cordis `waterfall` hook strips verbose historical patch JSON and injects one compact canonical Scene Graph summary (~250 tokens) per turn.
+5. **50-Turn Token Efficiency (`packages/context/`, `packages/compaction/`):** `plugins/vishwakarma-context` registers a `SessionMessageProjection` on `'canvas/updated'` to strip superseded raw patch JSON from model-visible messages (keeping original events intact) and injects one compact canonical Scene Graph summary (~250 tokens) via `agent/pre-step`.
 6. **Creator Mode Extensibility (`packages/extensions/`):** Users can prompt Vishwakarma to generate and hot-mount brand-new custom SVG surface plugins at runtime.
 
 ## 3. The 4-Stage Frontend Canvas Pipeline

@@ -94,7 +94,7 @@ Vishwakarma V1 intentionally uses **no external SQL/NoSQL database**. Canonical 
 | **Text Measurement** | `< 1 ms` per scene pass | `@chenglou/pretext` (`1.0.0`, `web/src/engine/pretextMeasurer.ts`): `prepareWithSegments` cached (max 2048 entries), `layoutWithLines`, `layoutNextLine`, `measureEdgePill`, headless Node fallback; zero `<foreignObject>` |
 | **Layout Solver** | Interactive (`< 16 ms` typical) | `web/src/engine/layoutSolver.ts`: imports `ELK` from `elkjs/lib/elk.bundled.js` + `line` / `curveBasis` from `d3`, flattens nested `SceneGroup` bounds, filters dangling edges |
 | **Pure-SVG Primitives & Viewport** | `60–120 fps` | `SvgViewport.tsx` (`d3-zoom`, `<pattern id="vishwakarma-dot-grid">`, `flyTo`, `fitToContent`), `SvgNodeCard.tsx`, `SvgEdgeLayer.tsx` (`motion/react` springs `stiffness: 240, damping: 26`), `CanvasStage.tsx` |
-| **LLM Visual Context** | `~250 tokens` per turn | `plugins/vishwakarma-context` Cordis `waterfall` hook strips historical raw patch JSON and injects one canonical Scene Graph summary |
+| **LLM Visual Context** | `~250 tokens` per turn | `plugins/vishwakarma-context` `SessionMessageProjection` on `'canvas/updated'` strips historical raw patch JSON and `agent/pre-step` injects one canonical Scene Graph summary |
 | **Router Prompt Size** | 1 active surface at a time | `plugins/vishwakarma-surfaces/*` loads only the active surface's `SKILL.md` + schema via `ctx.effect()` |
 | **Visual Complexity** | `<= 12` ungrouped nodes | `Declutter Subagent` (`plugins/vishwakarma-subagents`) clusters dense graphs automatically (Phase 3) |
 

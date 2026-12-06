@@ -4,7 +4,8 @@
 - **Isolate all Vishwakarma code inside Cordis plugins (`plugins/vishwakarma-*`).** Never scatter custom edits across upstream `dsh` core files; pin a specific `dsh` commit/tag because `dsh` is in developer preview.
 - **Register reversible effects cleanly.** Every tool, context hook, and event listener must be mounted via `ctx.effect()` or `ctx.on()` so switching surfaces or reloading plugins unwinds state cleanly.
 - **Keep the base router prompt lean.** Load per-surface instructions and schemas on demand through `packages/skill/` (`SKILL.md`) rather than stuffing all 8 surfaces into every turn's system prompt.
-- **Compact visual history before every LLM call.** Use a Cordis `waterfall` hook on `packages/context/` to strip old raw patch arrays and inject one concise canonical Scene Graph JSON (~250 tokens).
+- **Compact visual history before every LLM call.** Use `ctx.sessions.registerMessageProjection` on `'canvas/updated'` (`plugins/vishwakarma-context`) to strip superseded raw patch JSON on the model-visible session surface without mutating frozen `llm/stream` requests, and inject one concise canonical Scene Graph JSON (~250 tokens) via `agent/pre-step`.
+- **Keep plugin TypeScript syntax Node strip-only safe.** Never use TypeScript constructor parameter properties, `enum`, or `namespace` inside `plugins/vishwakarma-*` so Node's native strip-only TypeScript loader in `dsh` activates every plugin cleanly.
 - **Use `dsh` native subsystems instead of reinventing them.** Delegate durable turn history/forking to `packages/session/`, patch artifacts to `packages/deliverables/`, credentials to `packages/credentials/`, and background critique/declutter agents to `packages/subagent/`.
 
 ## 2. Visual & SVG Engine Rules

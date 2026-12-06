@@ -24,6 +24,9 @@
 - [~] Package each canvas surface (`graph`, `simulation`, `editorial`, `stepper`, `decision`, `wireframe`, `timeline`, `whiteboard`) as a lightweight **`dsh` Skill (`packages/skill/`) + hot-swappable Cordis plugin** (`ctx.effect()`) so the router prompt stays lean
 - [~] Hook a Cordis `waterfall` listener into `packages/context/` + `packages/compaction/` to strip old raw patch JSON and inject one compact canonical Scene Graph summary (~250 tokens) per turn
 - [~] Stream Cordis lifecycle events (`tool_start`, `subagent_spawn`, `deliverable_patch`) over `packages/sdk/` to animate live AI telemetry on the SVG canvas
+- [x] Fix project-root resolution in `web/src/server/dshRuntime.integration.test.ts` so the `dsh` SDK integration test runs against `harness/` instead of skipping
+- [x] Replace TypeScript constructor parameter properties in `plugins/vishwakarma-providers/src/adapter.ts` and `plugins/vishwakarma-surfaces/src/controller.ts` so Node strip-only TS loading activates them in `dsh`
+- [x] Switch `plugins/vishwakarma-context/src/index.ts` from mutating frozen `llm/stream` requests to `ctx.sessions.registerMessageProjection` on `canvas/updated`
 
 ## On-Demand `baidu/Unlimited-SVG` Image-to-SVG System
 - [x] Install `dompurify` and `@types/dompurify` in `web/`

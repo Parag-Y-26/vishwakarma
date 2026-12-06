@@ -13,6 +13,7 @@
     "@deepseek-ai/dsh-agent": "link:../../harness/packages/core/agent",
     "@deepseek-ai/dsh-brand": "link:../../harness/packages/util/brand",
     "@deepseek-ai/dsh-llm": "link:../../harness/packages/llm/llm",
+    "@deepseek-ai/dsh-session": "link:../../harness/packages/core/session",
     "@deepseek-ai/schemastery": "link:../../harness/vendor/schemastery",
     "@vishwakarma/plugin-canvas": "workspace:*",
     "zod": "^4.6.6"

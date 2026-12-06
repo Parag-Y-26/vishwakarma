@@ -1,7 +1,15 @@
 import type { RequestMessage } from '@deepseek-ai/dsh-llm';
 
+const SUPERSEDED_RESULT_TEXT = 'Superseded canvas patch; use the current Scene Graph summary.';
+
 function isCanvasCall(block: RequestMessage['content'][number]): boolean {
   return block.type === 'tool-call' && block.name === 'update_canvas';
+}
+
+function isAlreadyCompactedToolResult(message: Extract<RequestMessage, { role: 'tool' }>): boolean {
+  return message.content.length === 1
+    && message.content[0]?.type === 'text'
+    && message.content[0].text === SUPERSEDED_RESULT_TEXT;
 }
 
 /** Replace superseded raw canvas patch JSON while preserving the latest tool exchange. */
@@ -37,9 +45,10 @@ export function compactRawCanvasPatches<T extends RequestMessage>(messages: read
       return changed ? { ...message, content } : message;
     }
     if (message.role === 'tool' && supersededCallIds.has(message.toolCallId)) {
+      if (isAlreadyCompactedToolResult(message)) return message;
       return {
         ...message,
-        content: [{ type: 'text' as const, text: 'Superseded canvas patch; use the current Scene Graph summary.' }],
+        content: [{ type: 'text' as const, text: SUPERSEDED_RESULT_TEXT }],
       };
     }
     return message;
