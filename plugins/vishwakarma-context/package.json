@@ -1,0 +1,23 @@
+{
+  "name": "@vishwakarma/plugin-context",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "link:../../harness/vendor/cordis",
+    "@deepseek-ai/dsh-agent": "link:../../harness/packages/core/agent",
+    "@deepseek-ai/dsh-brand": "link:../../harness/packages/util/brand",
+    "@deepseek-ai/dsh-llm": "link:../../harness/packages/llm/llm",
+    "@deepseek-ai/schemastery": "link:../../harness/vendor/schemastery",
+    "@vishwakarma/plugin-canvas": "workspace:*",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

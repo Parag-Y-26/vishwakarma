@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, Check, Server } from 'lucide-react';
 import {
   PROVIDER_PRESETS,
@@ -24,6 +24,16 @@ export function ProviderSettingsModal({
 }: ProviderSettingsModalProps) {
   const [draft, setDraft] = useState<ProviderConfig>(config);
   const [saving, setSaving] = useState(false);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      setDraft(config);
+      setSyncWarning(null);
+    }
+    wasOpenRef.current = open;
+  }, [open, config]);
 
   if (!open) return null;
 
@@ -44,10 +54,18 @@ export function ProviderSettingsModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    await syncProviderToDsh(draft);
-    onSave(draft);
+    setSyncWarning(null);
+    const synced = await syncProviderToDsh(draft);
+    onSave(synced ? { ...draft, apiKey: '' } : draft);
     setSaving(false);
-    onClose();
+
+    if (synced) {
+      onClose();
+      return;
+    }
+    setSyncWarning(
+      'dsh is offline. Preferences were saved on this device; the API key remains only in this tab and was not synced.',
+    );
   };
 
   return (
@@ -157,6 +175,12 @@ export function ProviderSettingsModal({
               />
             </div>
           </div>
+
+          {syncWarning && (
+            <p role="alert" className="text-xs leading-relaxed text-amberInk">
+              {syncWarning}
+            </p>
+          )}
 
           <div className="flex items-center justify-end gap-2 pt-2">
             <button

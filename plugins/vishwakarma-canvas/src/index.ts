@@ -1,6 +1,18 @@
-import { z } from 'zod';
+import { Service, type Context } from '@deepseek-ai/cordis';
+import z from '@deepseek-ai/schemastery';
+import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { Session } from '@deepseek-ai/dsh-session';
+import type { SurfaceType } from '../../../web/src/types/scene.ts';
+import './types.ts';
+import {
+  createEmptySceneSnapshot,
+  reduceCanvasUpdate,
+  type CanvasUpdate,
+  type SceneSnapshot,
+} from './scene.ts';
+import { createUpdateCanvasTool, type UpdateCanvasResult } from './tool.ts';
 
-export const SurfaceTypeSchema = z.enum([
+const SURFACES = [
   'graph',
   'simulation',
   'editorial',
@@ -9,55 +21,87 @@ export const SurfaceTypeSchema = z.enum([
   'wireframe',
   'timeline',
   'whiteboard',
-]);
+] as const;
 
-export type SurfaceType = z.infer<typeof SurfaceTypeSchema>;
+/** Canvas plugin configuration. */
+export interface Config {
+  autoSelectSurface?: boolean;
+  defaultSurface?: SurfaceType;
+  summaryMaxChars?: number;
+}
 
-export const SceneNodeSchema = z.object({
-  id: z.string().min(1),
-  label: z.string().min(1),
-  subtitle: z.string().optional(),
-  kind: z.string().default('default'),
-  status: z.enum(['normal', 'active', 'warning', 'done']).default('normal'),
-});
+interface ResolvedConfig {
+  autoSelectSurface: boolean;
+  defaultSurface: SurfaceType;
+  summaryMaxChars: number;
+}
 
-export const SceneEdgeSchema = z.object({
-  id: z.string().min(1),
-  source: z.string().min(1),
-  target: z.string().min(1),
-  label: z.string().optional(),
-});
+/** Owns canonical scene state, the update_canvas tool, and durable canvas deliverables. */
+export default class CanvasService extends Service {
+  static inject = ['tools', 'agents'];
 
-export const CanvasUpdateSchema = z.discriminatedUnion('action', [
-  z.object({
-    action: z.literal('switch_surface'),
-    surface: SurfaceTypeSchema,
-    reason: z.string(),
-    carryOverIds: z.array(z.string()).optional(),
-  }),
-  z.object({
-    action: z.literal('patch_scene'),
-    ops: z.array(
-      z.discriminatedUnion('op', [
-        z.object({ op: z.literal('add_node'), node: SceneNodeSchema }),
-        z.object({ op: z.literal('update_node'), id: z.string(), changes: SceneNodeSchema.partial() }),
-        z.object({ op: z.literal('remove_node'), id: z.string() }),
-        z.object({ op: z.literal('add_edge'), edge: SceneEdgeSchema }),
-        z.object({ op: z.literal('focus'), nodeIds: z.array(z.string()) }),
-      ])
-    ),
-  }),
-]);
-
-export type CanvasUpdate = z.infer<typeof CanvasUpdateSchema>;
-
-export const name = 'vishwakarma-canvas';
-
-export function apply(ctx: { effect?: (fn: () => () => void) => void }) {
-  // Phase 2: register update_canvas tool on dsh ctx.tools & persist snapshots via ctx.deliverables
-  ctx.effect?.(() => {
-    return () => {
-      // Reversible teardown
-    };
+  static Config: z<Config> = z.object({
+    autoSelectSurface: z.boolean().default(true),
+    defaultSurface: z.union(SURFACES).default('graph'),
+    summaryMaxChars: z.number().default(1000),
   });
+
+  private readonly config: ResolvedConfig;
+
+  constructor(ctx: Context, config: Config = {}) {
+    super(ctx, 'canvas');
+    this.config = {
+      autoSelectSurface: config.autoSelectSurface ?? true,
+      defaultSurface: config.defaultSurface ?? 'graph',
+      summaryMaxChars: config.summaryMaxChars ?? 1000,
+    };
+    if (!Number.isSafeInteger(this.config.summaryMaxChars) || this.config.summaryMaxChars < 2) {
+      throw new RangeError('canvas summaryMaxChars must be an integer of at least 2');
+    }
+  }
+
+  async* [Service.init](): AsyncGenerator<() => void, void, void> {
+    yield this.ctx.tools.register(createUpdateCanvasTool({
+      autoSelectSurface: () => this.config.autoSelectSurface,
+      snapshot: (session) => this.snapshot(session),
+      commit: (agent, callId, update) => this.commit(agent, callId, update),
+    }));
+  }
+
+  /** Fold the Session's durable canvas events without retaining another scene copy. */
+  snapshot(session: Session): SceneSnapshot {
+    const events = session.snapshotEvents();
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index];
+      if (event?.type === 'canvas/updated') return event.data.snapshot;
+    }
+    return createEmptySceneSnapshot(this.config.defaultSurface);
+  }
+
+  /** Validate and persist one update, then notify surface plugins after commit. */
+  commit(agent: Agent, callId: string, update: CanvasUpdate): UpdateCanvasResult {
+    const session = agent.session;
+    const boundary = this.ctx.agents.turnBoundaryOf(session);
+    if (boundary.openTurnStartSeq === null) {
+      throw new Error('update_canvas requires an open turn');
+    }
+    const previous = this.snapshot(session);
+    const snapshot = reduceCanvasUpdate(previous, update);
+    const event = session.append('canvas/updated', {
+      turn: boundary.lastTurn,
+      callId,
+      patch: update,
+      snapshot,
+    });
+    this.ctx.emit('canvas/surface-changed', session, snapshot.activeSurface);
+    return {
+      accepted: true,
+      action: update.action,
+      surface: snapshot.activeSurface,
+      turn: boundary.lastTurn,
+      nodeCount: snapshot.nodeOrder.length,
+      edgeCount: snapshot.edgeOrder.length,
+      deliverableId: `canvas:${session.id}:${String(event.seq)}`,
+    };
+  }
 }

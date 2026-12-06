@@ -5,10 +5,22 @@
   "type": "module",
   "main": "./src/index.ts",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
-    "zod": "^3.24.2"
+    "@ai-sdk/anthropic": "^4.0.115",
+    "@ai-sdk/openai": "^4.0.130",
+    "@ai-sdk/openai-compatible": "^3.0.100",
+    "@ai-sdk/provider": "4.0.40",
+    "@deepseek-ai/cordis": "link:../../harness/vendor/cordis",
+    "@deepseek-ai/dsh-brand": "link:../../harness/packages/util/brand",
+    "@deepseek-ai/dsh-credentials": "link:../../harness/packages/credentials/credentials",
+    "@deepseek-ai/dsh-llm": "link:../../harness/packages/llm/llm",
+    "@deepseek-ai/dsh-timeout": "link:../../harness/packages/util/timeout",
+    "@deepseek-ai/schemastery": "link:../../harness/vendor/schemastery",
+    "ai": "^7.1.1",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "typescript": "^5.7.3"

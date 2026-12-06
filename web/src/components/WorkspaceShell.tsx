@@ -4,23 +4,106 @@ import { useEffect, useState } from 'react';
 import { Send } from 'lucide-react';
 import { TopHeaderBar } from './TopHeaderBar';
 import { ProviderSettingsModal } from './ProviderSettingsModal';
+import { CanvasStage } from './canvas/CanvasStage';
+import { PHASE1_DEMO_STEPS } from '@/engine/demoPatches';
+import { checkDshHealth } from '@/lib/dshClient';
 import {
   getDefaultProviderConfig,
   loadProviderConfig,
   saveProviderConfig,
   type ProviderConfig,
 } from '@/lib/providers';
-import { checkDshHealth } from '@/lib/dshClient';
+import { useSceneStore } from '@/store/sceneStore';
+import type { CanvasUpdate, NodeStatus, SceneSnapshot } from '@/types/scene';
 
 interface ChatMessage {
   id: string;
   role: 'user' | 'ai';
   text: string;
+  turnIndex?: number;
+  diffSummary?: string;
+}
+
+const CHIP_STATUS_DOT_COLORS: Record<NodeStatus, string> = {
+  normal: '#713600',
+  active: '#C05800',
+  warning: '#C05800',
+  done: '#38240D',
+};
+
+function slugifyNodeId(label: string, existingNodes: SceneSnapshot['nodes']): string {
+  const base = label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24);
+  const root = base.length > 0 ? base : 'node';
+  if (!existingNodes[root]) return root;
+
+  let suffix = 2;
+  while (existingNodes[`${root}-${suffix}`]) {
+    suffix += 1;
+  }
+  return `${root}-${suffix}`;
+}
+
+function buildLocalAddNodeUpdate(rawLabel: string, snapshot: SceneSnapshot): CanvasUpdate {
+  const cleanLabel = rawLabel.trim().slice(0, 60) || 'Custom Service';
+  const nodeId = slugifyNodeId(cleanLabel, snapshot.nodes);
+  const anchorId =
+    snapshot.selection.selectedNodeIds[0] ??
+    snapshot.selection.focusedNodeIds[0] ??
+    snapshot.nodeOrder[snapshot.nodeOrder.length - 1];
+
+  const ops: Extract<CanvasUpdate, { action: 'patch_scene' }>['ops'] = [
+    {
+      op: 'add_node',
+      node: {
+        id: nodeId,
+        label: cleanLabel,
+        subtitle: 'Phase 1 local patch',
+        kind: 'service',
+        status: 'active',
+      },
+    },
+  ];
+
+  if (anchorId && snapshot.nodes[anchorId]) {
+    ops.push({
+      op: 'add_edge',
+      edge: {
+        id: `e-${anchorId}-${nodeId}`,
+        source: anchorId,
+        target: nodeId,
+        label: 'RPC',
+      },
+    });
+  }
+
+  ops.push({
+    op: 'focus',
+    nodeIds: [nodeId],
+  });
+
+  return {
+    action: 'patch_scene',
+    ops,
+  };
 }
 
 export function WorkspaceShell() {
+  const snapshot = useSceneStore((s) => s.snapshot);
+  const history = useSceneStore((s) => s.history);
+  const activeTurnIndex = useSceneStore((s) => s.activeTurnIndex);
+  const applyCanvasUpdate = useSceneStore((s) => s.applyCanvasUpdate);
+  const scrubToTurn = useSceneStore((s) => s.scrubToTurn);
+  const selectNode = useSceneStore((s) => s.selectNode);
+  const hoverNode = useSceneStore((s) => s.hoverNode);
+  const focusNodes = useSceneStore((s) => s.focusNodes);
+  const resetScene = useSceneStore((s) => s.resetScene);
+
   const [providerConfig, setProviderConfig] = useState<ProviderConfig>(
-    getDefaultProviderConfig
+    getDefaultProviderConfig,
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dshConnected, setDshConnected] = useState(false);
@@ -29,7 +112,7 @@ export function WorkspaceShell() {
     {
       id: 'welcome',
       role: 'ai',
-      text: 'Vishwakarma Phase 0 workspace is ready. Configure your AI provider in the top bar and start talking—the right canvas will automatically select and morph the right SVG surface.',
+      text: 'Vishwakarma Phase 1 pure-SVG + Pretext engine is active. Use the canvas morph controls or send prompts like "next", "add Payment Service", "focus orders-db", or "reset" to explore patches locally (Phase 2 connects live dsh LLM streaming).',
     },
   ]);
 
@@ -38,51 +121,171 @@ export function WorkspaceShell() {
     checkDshHealth().then((status) => setDshConnected(status.connected));
   }, []);
 
+  const appendTurnMessages = (
+    userText: string,
+    aiText: string,
+    turnIndex?: number,
+    diffSummary?: string,
+  ) => {
+    const now = Date.now();
+    setMessages((prev) => [
+      ...prev,
+      { id: `u-${now}`, role: 'user', text: userText },
+      {
+        id: `a-${now + 1}`,
+        role: 'ai',
+        text: aiText,
+        ...(turnIndex !== undefined ? { turnIndex } : {}),
+        ...(diffSummary !== undefined ? { diffSummary } : {}),
+      },
+    ]);
+  };
+
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = input.trim();
     if (!trimmed) return;
     setInput('');
-    setMessages((prev) => [
-      ...prev,
-      { id: `u-${Date.now()}`, role: 'user', text: trimmed },
-      {
-        id: `a-${Date.now() + 1}`,
-        role: 'ai',
-        text: 'Phase 0 shell captured your prompt. Phase 1 & 2 will wire @chenglou/pretext, elkjs, and the DeepSeek Harness update_canvas stream here.',
-      },
-    ]);
+
+    const lower = trimmed.toLowerCase();
+
+    if (lower === 'reset' || lower === 'restart') {
+      resetScene('graph');
+      const res = applyCanvasUpdate(PHASE1_DEMO_STEPS[0].update);
+      const nextTurn = useSceneStore.getState().activeTurnIndex;
+      const now = Date.now();
+      setMessages((prev) => [
+        ...prev.map(({ turnIndex: _droppedTurn, ...rest }) => rest),
+        { id: `u-${now}`, role: 'user', text: trimmed },
+        {
+          id: `a-${now + 1}`,
+          role: 'ai',
+          text: `Reset canvas to Step 1 (${PHASE1_DEMO_STEPS[0].title}).`,
+          turnIndex: nextTurn,
+          diffSummary: res.ok ? res.diffSummary : res.error,
+        },
+      ]);
+      return;
+    }
+
+    if (lower.startsWith('add ')) {
+      const nodeLabel = trimmed.slice(4).trim();
+      if (nodeLabel.length > 0) {
+        const patch = buildLocalAddNodeUpdate(nodeLabel, useSceneStore.getState().snapshot);
+        const res = applyCanvasUpdate(patch);
+        const nextTurn = useSceneStore.getState().activeTurnIndex;
+        appendTurnMessages(
+          trimmed,
+          res.ok
+            ? `Applied local Phase 1 node patch for "${nodeLabel}". Phase 2 will stream full multi-op updates from dsh.`
+            : `Could not apply patch: ${res.error}`,
+          res.ok ? nextTurn : undefined,
+          res.ok ? res.diffSummary : undefined,
+        );
+        return;
+      }
+    }
+
+    if (lower.startsWith('focus ')) {
+      const query = lower.slice(6).trim();
+      const currentSnap = useSceneStore.getState().snapshot;
+      const match = currentSnap.nodeOrder
+        .map((id) => currentSnap.nodes[id])
+        .find(
+          (node) =>
+            node !== undefined &&
+            (node.id.toLowerCase().includes(query) ||
+              node.label.toLowerCase().includes(query)),
+        );
+
+      if (match) {
+        const res = applyCanvasUpdate({
+          action: 'patch_scene',
+          ops: [{ op: 'focus', nodeIds: [match.id] }],
+        });
+        selectNode(match.id, false);
+        const nextTurn = useSceneStore.getState().activeTurnIndex;
+        appendTurnMessages(
+          trimmed,
+          `Focused camera on "${match.label}".`,
+          res.ok ? nextTurn : undefined,
+          res.ok ? res.diffSummary : undefined,
+        );
+        return;
+      }
+    }
+
+    const storeState = useSceneStore.getState();
+    const nextDemoIndex = storeState.history.length - 1;
+    if (nextDemoIndex >= 0 && nextDemoIndex < PHASE1_DEMO_STEPS.length) {
+      const step = PHASE1_DEMO_STEPS[nextDemoIndex];
+      const res = applyCanvasUpdate(step.update);
+      const nextTurn = useSceneStore.getState().activeTurnIndex;
+      appendTurnMessages(
+        trimmed,
+        `${step.title} — ${step.description} (Phase 2 connects live dsh LLM streaming.)`,
+        res.ok ? nextTurn : undefined,
+        res.ok ? res.diffSummary : undefined,
+      );
+      return;
+    }
+
+    appendTurnMessages(
+      trimmed,
+      'All 4 Phase 1 demo patches are already loaded. Phase 2 connects live dsh LLM streaming—meanwhile try "add <service>", "focus <node>", "reset", or click any Turn pill and Node Chip below.',
+    );
   };
 
   const handleExportSvg = () => {
     const svg = document.getElementById('vishwakarma-canvas-svg');
-    if (!svg) return;
-    const blob = new Blob([svg.outerHTML], { type: 'image/svg+xml;charset=utf-8' });
+    if (!svg || !(svg instanceof SVGSVGElement)) return;
+
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+
+    const rect = svg.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      clone.setAttribute('width', String(w));
+      clone.setAttribute('height', String(h));
+      if (!clone.getAttribute('viewBox')) {
+        clone.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      }
+    }
+
+    const serializer = new XMLSerializer();
+    const serialized = serializer.serializeToString(clone);
+    const svgDocument = `<?xml version="1.0" encoding="UTF-8"?>\n${serialized}`;
+
+    const blob = new Blob([svgDocument], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = 'vishwakarma-canvas.svg';
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const turnCount = Math.floor(messages.length / 2);
+  const maxTurnIndex = Math.max(0, history.length - 1);
+  const selectedSet = new Set(snapshot.selection.selectedNodeIds);
 
   return (
     <div className="min-h-screen flex flex-col">
       <TopHeaderBar
-        activeSurface="graph"
-        turnLabel={`Turn ${turnCount}/${turnCount}`}
+        activeSurface={snapshot.activeSurface}
+        turnLabel={`Turn ${activeTurnIndex}/${maxTurnIndex}`}
         providerConfig={providerConfig}
         dshConnected={dshConnected}
         onOpenProviders={() => setSettingsOpen(true)}
         onExportSvg={handleExportSvg}
       />
 
-      <main className="flex-1 px-4 pb-4 pt-1 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[600px]">
+      <main className="flex-1 px-4 pb-4 pt-1 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[600px] lg:h-[calc(100vh-76px)]">
         {/* Left Pane (38% -> 4/5 cols): Tethered Chat */}
         <section
-          className="lg:col-span-5 xl:col-span-4 bg-white m3-card flex flex-col overflow-hidden"
+          className="lg:col-span-5 xl:col-span-4 bg-white m3-card flex flex-col overflow-hidden min-h-[420px]"
           style={{ border: '1px solid rgba(113, 54, 0, 0.09)' }}
         >
           <div
@@ -99,35 +302,156 @@ export function WorkspaceShell() {
               className="px-2.5 py-1 text-[11px] font-mono font-medium m3-pill"
               style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
             >
-              phase-0
+              phase-1
             </span>
           </div>
 
           <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-            {messages.map((msg) => (
-              <div key={msg.id} className="flex items-start gap-2.5">
-                <div
-                  className="w-7 h-7 m3-pill shrink-0 flex items-center justify-center text-[11px] font-bold"
-                  style={
-                    msg.role === 'user'
-                      ? { background: 'var(--espresso)', color: 'var(--cream)' }
-                      : { background: 'var(--amber-soft)', color: 'var(--amber)' }
-                  }
-                >
-                  {msg.role === 'user' ? 'U' : 'V'}
+            {messages.map((msg) => {
+              const msgTurnIndex = msg.turnIndex;
+              const turnAvailable =
+                msgTurnIndex !== undefined && msgTurnIndex < history.length;
+              const isCurrentTurn = turnAvailable && msgTurnIndex === activeTurnIndex;
+
+              return (
+                <div key={msg.id} className="flex items-start gap-2.5">
+                  <div
+                    className="w-7 h-7 m3-pill shrink-0 flex items-center justify-center text-[11px] font-bold"
+                    style={
+                      msg.role === 'user'
+                        ? { background: 'var(--espresso)', color: 'var(--cream)' }
+                        : { background: 'var(--amber-soft)', color: 'var(--amber)' }
+                    }
+                  >
+                    {msg.role === 'user' ? 'U' : 'V'}
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <div
+                      className="px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed"
+                      style={
+                        msg.role === 'user'
+                          ? { background: 'var(--tonal)', color: 'var(--espresso)' }
+                          : { color: 'var(--espresso)' }
+                      }
+                    >
+                      {msg.text}
+                    </div>
+                    {turnAvailable && msgTurnIndex !== undefined && (
+                      <div className="flex flex-wrap items-center gap-1.5 px-1">
+                        <button
+                          type="button"
+                          onClick={() => scrubToTurn(msgTurnIndex)}
+                          className="px-2.5 py-0.5 text-[11px] font-mono font-semibold m3-pill transition-colors"
+                          style={
+                            isCurrentTurn
+                              ? { background: 'var(--espresso)', color: 'var(--cream)' }
+                              : { background: 'var(--tonal)', color: 'var(--espresso)' }
+                          }
+                        >
+                          Turn {msgTurnIndex}
+                        </button>
+                        {msg.diffSummary && (
+                          <span
+                            className="px-2.5 py-0.5 text-[11px] font-mono font-medium m3-pill"
+                            style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
+                          >
+                            {msg.diffSummary}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div
-                  className="px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed"
-                  style={
-                    msg.role === 'user'
-                      ? { background: 'var(--tonal)', color: 'var(--espresso)' }
-                      : { color: 'var(--espresso)' }
-                  }
-                >
-                  {msg.text}
+              );
+            })}
+          </div>
+
+          {/* Live Tethered Scene Inspector & Node Chips */}
+          <div
+            className="px-4 py-2.5 space-y-2"
+            style={{
+              background: 'rgba(244, 239, 228, 0.55)',
+              borderTop: '1px solid rgba(113, 54, 0, 0.08)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-medium text-cocoa truncate">
+                {snapshot.surfaceReason ?? 'Active scene entities'}
+              </span>
+              {maxTurnIndex > 0 && (
+                <div className="flex items-center gap-1 shrink-0">
+                  {Array.from({ length: maxTurnIndex }, (_, idx) => {
+                    const turnIdx = idx + 1;
+                    const active = turnIdx === activeTurnIndex;
+                    return (
+                      <button
+                        key={`chat-turn-${turnIdx}`}
+                        type="button"
+                        onClick={() => scrubToTurn(turnIdx)}
+                        className="px-2 py-0.5 font-mono text-[10px] font-semibold m3-pill transition-colors"
+                        style={
+                          active
+                            ? { background: 'var(--espresso)', color: 'var(--cream)' }
+                            : { background: 'var(--tonal)', color: 'var(--cocoa)' }
+                        }
+                      >
+                        T{turnIdx}
+                      </button>
+                    );
+                  })}
                 </div>
+              )}
+            </div>
+
+            {snapshot.nodeOrder.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                {snapshot.nodeOrder.map((nodeId) => {
+                  const node = snapshot.nodes[nodeId];
+                  if (!node) return null;
+                  const isSelected = selectedSet.has(node.id);
+                  const isHovered = snapshot.selection.hoveredNodeId === node.id;
+
+                  return (
+                    <button
+                      key={`chip-${node.id}`}
+                      type="button"
+                      onMouseEnter={() => hoverNode(node.id)}
+                      onMouseLeave={() => hoverNode(null)}
+                      onClick={() => {
+                        selectNode(node.id, false);
+                        focusNodes([node.id]);
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-medium m3-pill inline-flex items-center gap-1.5 transition-colors"
+                      style={
+                        isSelected
+                          ? { background: 'var(--espresso)', color: 'var(--cream)' }
+                          : isHovered
+                            ? {
+                                background: 'var(--amber-soft)',
+                                color: 'var(--espresso)',
+                                border: '1px solid var(--amber)',
+                              }
+                            : {
+                                background: 'var(--tonal)',
+                                color: 'var(--espresso)',
+                                border: '1px solid transparent',
+                              }
+                      }
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{
+                          background: isSelected
+                            ? 'var(--cream)'
+                            : CHIP_STATUS_DOT_COLORS[node.status],
+                        }}
+                      />
+                      <span className="truncate max-w-[140px]">{node.label}</span>
+                    </button>
+                  );
+                })}
               </div>
-            ))}
+            )}
           </div>
 
           {/* Floating Google-Style Pill Composer */}
@@ -144,7 +468,7 @@ export function WorkspaceShell() {
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask Vishwakarma to draft or reshape the canvas..."
+                placeholder='Explore patches ("next", "add cache", "focus orders-db")...'
                 className="flex-1 bg-transparent text-sm outline-none text-espresso"
               />
               <button
@@ -161,68 +485,10 @@ export function WorkspaceShell() {
 
         {/* Right Pane (62% -> 7/8 cols): Living Pure-SVG Canvas */}
         <section
-          className="lg:col-span-7 xl:col-span-8 dot-grid m3-card relative flex flex-col overflow-hidden min-h-[520px]"
+          className="lg:col-span-7 xl:col-span-8 dot-grid m3-card relative flex flex-col overflow-hidden min-h-[540px]"
           style={{ border: '1px solid rgba(113, 54, 0, 0.14)' }}
         >
-          <div className="flex-1 w-full flex items-center justify-center p-6">
-            <svg
-              id="vishwakarma-canvas-svg"
-              viewBox="0 0 640 320"
-              className="w-full max-w-[680px] h-auto"
-            >
-              <rect
-                x="150"
-                y="95"
-                width="340"
-                height="130"
-                rx="20"
-                fill="#FFFFFF"
-                stroke="#713600"
-                strokeWidth="1.5"
-              />
-              <text
-                x="320"
-                y="148"
-                textAnchor="middle"
-                fontSize="16"
-                fontWeight="600"
-                fill="#38240D"
-              >
-                Vishwakarma Living SVG Canvas
-              </text>
-              <text
-                x="320"
-                y="174"
-                textAnchor="middle"
-                fontSize="12"
-                fontFamily="JetBrains Mono, monospace"
-                fill="#C05800"
-              >
-                Phase 0 Ready · Next: @chenglou/pretext + elkjs
-              </text>
-            </svg>
-          </div>
-
-          <div
-            className="px-4 py-2.5 flex items-center justify-between text-xs"
-            style={{
-              background: 'rgba(253, 251, 212, 0.85)',
-              borderTop: '1px solid rgba(113, 54, 0, 0.1)',
-            }}
-          >
-            <div className="flex items-center gap-2">
-              <span
-                className="w-2 h-2 rounded-full"
-                style={{ background: 'var(--amber)' }}
-              />
-              <span className="font-medium text-cocoa">
-                Chocolate Truffle Material 3 Shell · Pure SVG Stage
-              </span>
-            </div>
-            <span className="font-mono text-[11px] text-cocoa">
-              dsh: {dshConnected ? 'connected' : 'standby'}
-            </span>
-          </div>
+          <CanvasStage dshConnected={dshConnected} />
         </section>
       </main>
 

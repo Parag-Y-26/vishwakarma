@@ -10,20 +10,20 @@
 - [x] Build Provider Settings modal (`ProviderSettingsModal.tsx`) for NVIDIA NIM, OpenRouter, OpenAI, Anthropic, and Custom OpenAI-compatible Endpoint
 
 ## Phase 1 — Precision Pure-SVG & Pretext Engine (Frontend Core)
-- [ ] Install `@chenglou/pretext`, `elkjs`, `d3`, `motion`, `zustand`, `immer`, `zod`
-- [ ] Build `web/src/engine/pretextMeasurer.ts` wrapping `prepareWithSegments`, `layoutWithLines`, and `layoutNextLine` with font-load guard and cache
-- [ ] Build pure-SVG `<SvgNodeCard>` component that renders exact Pretext line arrays as `<text>`/`<tspan>` (zero `<foreignObject>`)
-- [ ] Build `web/src/components/canvas/SvgViewport.tsx` using `d3-zoom` with smooth pan/zoom, dot-grid scaling, and programmatic `camera.flyTo(nodeIds)`
-- [ ] Wire `elkjs` layout pass consuming Pretext `(width, height)` bounding boxes and `d3-shape` edge routing with `#38240D` espresso edge pills
-- [ ] Build `web/src/store/sceneStore.ts` (`Zustand` + `immer`) synced to `dsh` Cordis events and deliverable patches
-- [ ] Verify 60fps spring morphing (`motion`) using hardcoded JSON patches
+- [x] Install `@chenglou/pretext` (`1.0.0`), `elkjs` (`0.12.2`), `d3` (`7.9.2` + `@types/d3`), `motion` (`15.0.1`), `zustand` (`5.0.3`), `immer` (`10.1.1`), `zod` (`3.24.2`), and `vitest` (`5.1.2` + `web/vitest.config.mts`), and define strict shared scene contracts in `web/src/types/scene.ts` (`web/src/types/scene.test.ts`)
+- [x] Build `web/src/engine/pretextMeasurer.ts` wrapping `prepareWithSegments`, `layoutWithLines`, and `layoutNextLine` with font-load guard (`ensureFontsLoaded`), bounded cache, edge/kind pill sizing, and headless fallback (`web/src/engine/pretextMeasurer.test.ts`)
+- [x] Build pure-SVG `<SvgNodeCard>` (`web/src/components/canvas/primitives/SvgNodeCard.tsx`) rendering exact Pretext line arrays as `<text>`/`<tspan>` (zero `<foreignObject>`)
+- [x] Build `web/src/components/canvas/SvgViewport.tsx` using `d3-zoom` with smooth pan/zoom, SVG `<pattern>` dot-grid scaling, `fitToContent`, and programmatic `camera.flyTo(nodeIds)`
+- [x] Wire `elkjs` (`elkjs/lib/elk.bundled.js`) layout pass (`web/src/engine/layoutSolver.ts`, `web/src/engine/layoutSolver.test.ts`) consuming Pretext `(width, height)` bounding boxes and `d3` `line`/`curveBasis` edge routing with `SvgEdgeLayer.tsx` (`#38240D` espresso edge pills)
+- [x] Build `web/src/store/sceneStore.ts` (`Zustand` + `immer`, `web/src/store/sceneStore.test.ts`) synced to `CordisStreamEvent` and `CanvasUpdate` deliverable patches
+- [x] Verify 60fps spring morphing (`motion`) and full 4-stage pipeline in `web/src/components/canvas/CanvasStage.tsx` and `web/src/components/WorkspaceShell.tsx` using `web/src/engine/demoPatches.ts` (`PHASE1_DEMO_STEPS`) and `web/src/engine/phase1Pipeline.test.ts` (42 Vitest tests passing)
 
 ## Phase 2 — DeepSeek Harness Cordis Plugins & Auto-Surface Routing
-- [ ] Build `plugins/vishwakarma-providers` (extends `packages/llm/`) supporting NVIDIA NIM, OpenRouter, OpenAI, Anthropic, and Custom Endpoints via Vercel AI SDK
-- [ ] Build `plugins/vishwakarma-canvas` (mounts on `ctx.tools` & `ctx.deliverables`) registering the strict `zod`-validated `update_canvas` tool
-- [ ] Package each canvas surface (`graph`, `simulation`, `editorial`, `stepper`, `decision`, `wireframe`, `timeline`, `whiteboard`) as a lightweight **`dsh` Skill (`packages/skill/`) + hot-swappable Cordis plugin** (`ctx.effect()`) so the router prompt stays lean
-- [ ] Hook a Cordis `waterfall` listener into `packages/context/` + `packages/compaction/` to strip old raw patch JSON and inject one compact canonical Scene Graph summary (~250 tokens) per turn
-- [ ] Stream Cordis lifecycle events (`tool_start`, `subagent_spawn`, `deliverable_patch`) over `packages/sdk/` to animate live AI telemetry on the SVG canvas
+- [~] Build `plugins/vishwakarma-providers` (extends `packages/llm/`) supporting NVIDIA NIM, OpenRouter, OpenAI, Anthropic, and Custom Endpoints via Vercel AI SDK
+- [~] Build `plugins/vishwakarma-canvas` (mounts on `ctx.tools` & `ctx.deliverables`) registering the strict `zod`-validated `update_canvas` tool
+- [~] Package each canvas surface (`graph`, `simulation`, `editorial`, `stepper`, `decision`, `wireframe`, `timeline`, `whiteboard`) as a lightweight **`dsh` Skill (`packages/skill/`) + hot-swappable Cordis plugin** (`ctx.effect()`) so the router prompt stays lean
+- [~] Hook a Cordis `waterfall` listener into `packages/context/` + `packages/compaction/` to strip old raw patch JSON and inject one compact canonical Scene Graph summary (~250 tokens) per turn
+- [~] Stream Cordis lifecycle events (`tool_start`, `subagent_spawn`, `deliverable_patch`) over `packages/sdk/` to animate live AI telemetry on the SVG canvas
 
 ## Phase 3 — Bidirectional Tethering, Grounded Tools & All 8 Surfaces
 - [ ] Build inline `[Node Chips]` parser in chat messages with bidirectional hover pulsing and click-to-fly-to-node

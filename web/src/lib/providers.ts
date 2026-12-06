@@ -1,4 +1,14 @@
-export type ProviderId = 'nvidia-nim' | 'openrouter' | 'openai' | 'anthropic' | 'custom';
+import { z } from 'zod';
+
+export const ProviderIdSchema = z.enum([
+  'nvidia-nim',
+  'openrouter',
+  'openai',
+  'anthropic',
+  'custom',
+]);
+
+export type ProviderId = z.infer<typeof ProviderIdSchema>;
 
 export interface ProviderPreset {
   id: ProviderId;
@@ -55,6 +65,12 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 
 const STORAGE_KEY = 'vishwakarma.provider.v1';
 
+const StoredProviderPreferencesSchema = z.object({
+  providerId: ProviderIdSchema.optional(),
+  baseUrl: z.string().url().optional(),
+  modelId: z.string().min(1).optional(),
+});
+
 export function getDefaultProviderConfig(): ProviderConfig {
   const preset = PROVIDER_PRESETS[1]; // OpenRouter default
   return {
@@ -67,20 +83,40 @@ export function getDefaultProviderConfig(): ProviderConfig {
 
 export function loadProviderConfig(): ProviderConfig {
   if (typeof window === 'undefined') return getDefaultProviderConfig();
+
+  const fallback = getDefaultProviderConfig();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return getDefaultProviderConfig();
-    return { ...getDefaultProviderConfig(), ...JSON.parse(raw) };
+    if (!raw) return fallback;
+
+    const parsed = StoredProviderPreferencesSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) {
+      window.localStorage.removeItem(STORAGE_KEY);
+      return fallback;
+    }
+
+    const preferences = parsed.data;
+    const config: ProviderConfig = { ...fallback, ...preferences, apiKey: '' };
+    if (raw.includes('"apiKey"')) {
+      saveProviderConfig(config);
+    }
+    return config;
   } catch {
-    return getDefaultProviderConfig();
+    return fallback;
   }
 }
 
+/** Persists display preferences only; API keys stay in memory or dsh credentials. */
 export function saveProviderConfig(config: ProviderConfig): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    const preferences = StoredProviderPreferencesSchema.parse({
+      providerId: config.providerId,
+      baseUrl: config.baseUrl,
+      modelId: config.modelId,
+    });
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
   } catch {
-    // Ignore storage quota errors
+    // Invalid or unwritable browser storage must not interrupt provider editing.
   }
 }

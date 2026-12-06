@@ -1,0 +1,113 @@
+# Project Vishwakarma — System Design Specification
+
+This document complements [architecture.md](./architecture.md), [design.md](./design.md), [purpose.md](./purpose.md), and [rules.md](./rules.md) with concrete data models, API boundaries, security controls, scaling budgets, and error-handling guarantees.
+
+---
+
+## 1. System Scope & Runtime Topology
+
+Vishwakarma V1 is a **single-user** split-screen visual intelligence workbench composed of two decoupled processes:
+
+1. **Frontend (`web/`, Next.js App Router + React + TypeScript):** Renders the Chocolate Truffle Material 3 split-screen shell (`WorkspaceShell.tsx`), executes sub-millisecond `@chenglou/pretext` text measurement and `elkjs`/`d3` layout geometry, and renders pure-SVG surfaces.
+2. **Backend Brain (`harness/` + `plugins/vishwakarma-*`, DeepSeek Harness on Cordis):** Manages LLM provider routing, `update_canvas` tool execution, context compaction, durable append-only sessions, credentials, and specialist subagents.
+
+> **Explicit V1 Scope Limits (per [AIM.md](./AIM.md)):** Multi-user CRDT collaboration, desktop native packaging, and offline `llama.cpp` / `Ollama` execution are deferred to V2.
+
+---
+
+## 2. State & Persistence Schema
+
+Vishwakarma V1 intentionally uses **no external SQL/NoSQL database**. Canonical durability is delegated to DeepSeek Harness (`dsh`) session and deliverable logs, paired with an in-memory client store.
+
+### 2.1 Backend Persistence (`dsh`, Phase 2+)
+- **Session Log (`packages/session/`):** Append-only turn history storing conversation messages, tool invocations, and fork lineage for time-travel replay and branching.
+- **Deliverable Snapshots (`packages/deliverables/`):** Each turn's validated `CanvasUpdate` payload and resulting scene snapshot are persisted as turn deliverables, enabling instant replay when clicking `TurnDiffPill` or header turn controls.
+- **Credentials & Settings (`packages/credentials/`, `packages/settings/`):** Encrypted/isolated storage for user BYOK provider keys and default provider selection (`cordis.yml`).
+
+### 2.2 Frontend Runtime State (`web/src/store/sceneStore.ts`, `web/src/types/scene.ts`)
+- Powered by **Zustand + Immer** (`zustand`, `immer` in `web/package.json`) with canonical store `useSceneStore` and factory `createSceneStore(initialSurface?)`.
+- Shared strict Zod + TS schema (`web/src/types/scene.ts`, zero `any`) defines `SurfaceType`, `NodeStatus`, `SceneNode`, `SceneNodeChanges` (omitting `.default()` so partial `update_node` patches never overwrite `kind`/`status`), `SceneEdge`, `SceneGroup`, `SceneAnnotation`, `SurfacePayload`, `ScenePatchOp`, `CanvasUpdate`, `MeasuredText`, `PositionedNode`, `PositionedGroup`, `RoutedEdge`, `SceneLayout`, `SceneSelection`, `SceneSnapshot`, and `createEmptySceneSnapshot`.
+- Store state maintains `{ snapshot, history, activeTurnIndex, lastError, telemetry }` (`CordisStreamEvent` covers `tool_start`, `tool_end`, `subagent_spawn`, `subagent_done`, `deliverable_patch`), supporting atomic `applyCanvasUpdate`, `setMeasuredAndLayout`, `ingestCordisEvent`, `scrubToTurn`, `selectNode`, `hoverNode`, `focusNodes`, and `resetScene`.
+- `web/src/engine/demoPatches.ts` exports `PHASE1_DEMO_STEPS` / `PHASE1_DEMO_SEQUENCE` (4-step interactive graph/annotation/cluster morph sequence) for local Phase 1 verification and `WorkspaceShell` / `CanvasStage` playback.
+
+### 2.3 Phase 0 Local Fallback (`web/src/lib/providers.ts`)
+- While `dsh` is in standby (`!dshConnected`), `saveProviderConfig()` stores `{ providerId, baseUrl, apiKey, modelId }` in `window.localStorage` under key `vishwakarma.provider.v1`.
+- **Phase 2 Transition Rule:** Once `dsh` `packages/credentials/` is active, `localStorage` must store non-secret display preferences only (`providerId`, `baseUrl`, `modelId`), never raw `apiKey` values.
+
+---
+
+## 3. APIs & Tool Contracts
+
+### 3.1 Frontend ↔ `dsh` HTTP Bridge (`web/src/lib/dshClient.ts`, Phase 0)
+- **Base URL:** `process.env.NEXT_PUBLIC_DSH_URL ?? 'http://127.0.0.1:3080'`
+- **`GET /api/health`** (`checkDshHealth()`):
+  - Timeout: `AbortSignal.timeout(2000)`.
+  - Response: HTTP `2xx` maps to `{ connected: true, endpoint }`; any failure or timeout degrades safely to `{ connected: false, endpoint }`.
+- **`POST /api/settings/provider`** (`syncProviderToDsh(config)`):
+  - Body: `ProviderConfig` (`{ providerId, baseUrl, apiKey, modelId }`).
+  - Returns `true` on `2xx`, `false` on network/server failure so the UI falls back cleanly while offline.
+
+### 3.2 Streaming & Telemetry Channel (`dsh` `packages/sdk/`, Phase 2+)
+- Subscribes to Cordis event streams over JSON-RPC / WebSocket:
+  - Streamed assistant text tokens for `ChatPane`.
+  - Lifecycle telemetry (`tool_start`, `subagent_spawn`, `deliverable_patch`) driving canvas HUD pulses.
+  - Validated `update_canvas` payloads applied atomically to `sceneStore`.
+- **Bidirectional Canvas-to-`dsh` Sync (`rules.md` §6):** User canvas interactions (node edits, simulation slider changes, timeline milestone toggles) synchronize back to `sceneStore` and the active `dsh` session context before the next LLM turn.
+
+### 3.3 `update_canvas` Tool Contract (`plugins/vishwakarma-canvas/src/index.ts`)
+- **Phase 0 Implemented Schema (`CanvasUpdateSchema`):**
+  - `SurfaceTypeSchema`: `'graph' | 'simulation' | 'editorial' | 'stepper' | 'decision' | 'wireframe' | 'timeline' | 'whiteboard'`
+  - `SceneNodeSchema`: `{ id, label, subtitle?, kind (default 'default'), status ('normal' | 'active' | 'warning' | 'done', default 'normal') }`
+  - `SceneEdgeSchema`: `{ id, source, target, label? }`
+  - `action: 'switch_surface'`: `{ surface, reason, carryOverIds? }`
+  - `action: 'patch_scene'`: `ops` union of `add_node`, `update_node`, `remove_node`, `add_edge`, `focus`.
+- **Target & Frontend Phase 1 Contract ([architecture.md](./architecture.md) §4 & `web/src/types/scene.ts`):**
+  - `web/src/types/scene.ts` implements the full strict Zod contract (`CanvasUpdateSchema` with optional `payload: SurfacePayloadSchema` on `switch_surface`, plus `group_nodes` and `add_annotation` ops on `patch_scene`).
+  - `plugins/vishwakarma-canvas/src/index.ts` will be synchronized with these extended ops and `ctx.tools` / `ctx.deliverables` wiring in Phase 2.
+
+---
+
+## 4. Auth, Credentials & Multi-Provider Gateway
+
+- **Auth Model:** Single-user BYOK local/hosted workbench. No multi-user accounts, OAuth session tables, or RBAC in V1.
+- **Provider Gateway (`plugins/vishwakarma-providers/src/index.ts`):**
+  - `V1_PROVIDER_PRESETS` defines adapters for `nvidia-nim` (`openai-compatible`), `openrouter` (`openai-compatible`), `openai` (`openai`), `anthropic` (`anthropic`), and `custom` (`openai-compatible`).
+  - All outbound model requests execute inside `dsh` (`packages/llm/`) rather than the browser, avoiding CORS failures and keeping credentials off client network traces.
+- **Known Phase 0 Gap (`ProviderSettingsModal.tsx`):**
+  - `ProviderSettingsModal` currently mounts unconditionally inside `WorkspaceShell.tsx` and initializes `useState<ProviderConfig>(config)` once on mount. When `WorkspaceShell` hydrates saved settings from `localStorage` inside `useEffect`, the modal's local `draft` state is not automatically refreshed until `config` is synced on open.
+
+---
+
+## 5. Scaling, Performance & Token Budgets
+
+| Layer | Target Budget | Mechanism |
+| :--- | :--- | :--- |
+| **Text Measurement** | `< 1 ms` per scene pass | `@chenglou/pretext` (`1.0.0`, `web/src/engine/pretextMeasurer.ts`): `prepareWithSegments` cached (max 2048 entries), `layoutWithLines`, `layoutNextLine`, `measureEdgePill`, headless Node fallback; zero `<foreignObject>` |
+| **Layout Solver** | Interactive (`< 16 ms` typical) | `web/src/engine/layoutSolver.ts`: imports `ELK` from `elkjs/lib/elk.bundled.js` + `line` / `curveBasis` from `d3`, flattens nested `SceneGroup` bounds, filters dangling edges |
+| **Pure-SVG Primitives & Viewport** | `60–120 fps` | `SvgViewport.tsx` (`d3-zoom`, `<pattern id="vishwakarma-dot-grid">`, `flyTo`, `fitToContent`), `SvgNodeCard.tsx`, `SvgEdgeLayer.tsx` (`motion/react` springs `stiffness: 240, damping: 26`), `CanvasStage.tsx` |
+| **LLM Visual Context** | `~250 tokens` per turn | `plugins/vishwakarma-context` Cordis `waterfall` hook strips historical raw patch JSON and injects one canonical Scene Graph summary |
+| **Router Prompt Size** | 1 active surface at a time | `plugins/vishwakarma-surfaces/*` loads only the active surface's `SKILL.md` + schema via `ctx.effect()` |
+| **Visual Complexity** | `<= 12` ungrouped nodes | `Declutter Subagent` (`plugins/vishwakarma-subagents`) clusters dense graphs automatically (Phase 3) |
+
+---
+
+## 6. Security & Input Validation
+
+1. **Strict Schema Gate (`zod`):** Every `update_canvas` payload from the LLM or `dsh` stream must pass `CanvasUpdateSchema.safeParse()` (no `any`) before mutating `sceneStore` or `deliverables`.
+2. **No Raw LLM SVG or HTML Injection:** The LLM emits structured scene JSON only. Frontend renderers emit native React SVG elements (`<g>`, `<rect>`, `<path>`, `<text>`, `<tspan>`)—never `dangerouslySetInnerHTML` on LLM output and never `<foreignObject>`.
+3. **Sandboxed Simulation Math:** Phase 3 Simulation formulas must evaluate strictly through `mathjs` scoped evaluation—never `eval()` or `new Function()`.
+4. **Export Safety:** `WorkspaceShell.tsx` exports `#vishwakarma-canvas-svg` cleanly via `XMLSerializer` (pure SVG attributes/defs/dot-grid/cards/edges outside HTML HUD overlays; Phase 4 adds embedded font/style serialization in `svgExporter.ts`, with zero `<script>` or `<foreignObject>`).
+5. **Secrets Hygiene:** `.env` and `.env.local` are excluded in `.gitignore`. API keys must never be printed in console logs or serialized into SVG/session deliverables.
+
+---
+
+## 7. Error Handling & Resilience
+
+| Failure Scenario | Expected Handling |
+| :--- | :--- |
+| **`dsh` backend unreachable** | `checkDshHealth()` times out at `2000ms` and returns `{ connected: false }`; UI shows `dsh: standby` and continues local UI/canvas operation without throwing. |
+| **Malformed AI `update_canvas` patch** | Zod validation rejects the malformed op, logs a structured non-fatal warning, preserves the previous valid `sceneStore` snapshot, and notifies the user/agent cleanly. |
+| **Missing font metrics / headless Node** | `ensureFontsLoaded()` checks `document.fonts?.ready` and resolves immediately in SSR/Node; `pretextMeasurer.ts` uses real Pretext when canvas 2D `measureText` exists and falls back deterministically in headless Node/Vitest environments. |
+| **Empty labels, oversized strings, or missing IDs** | `update_node` / `remove_node` on non-existent IDs no-op safely; `remove_node` cascades cleanup across edges, groups, annotations, selection, measured cache, and layout; `solveSceneLayout` filters dangling edges before `elkjs` runs. |
+| **Async layout races & Turn 1 reset** | `CanvasStage.tsx` uses a monotonic async run version/cancellation guard plus `needsLayout` derivation (`!hasCompleteMeasuredAndLayout(snapshot)`) so stale layout promises never overwrite newer turns and synchronous Turn 1 resets re-solve cleanly. |
+| **Surface switch / plugin reload** | All Cordis tools and hooks mount inside `ctx.effect()` / `ctx.on()` so teardown removes stale listeners and schemas cleanly. |

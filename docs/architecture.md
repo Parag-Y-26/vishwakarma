@@ -31,10 +31,10 @@ Instead of rebuilding agent plumbing from scratch, Vishwakarma mounts dedicated 
 
 ## 3. The 4-Stage Frontend Canvas Pipeline
 
-1. **Stage 1 — Cordis Event Stream & `zod` Validation:** The Next.js frontend subscribes to `dsh` over `packages/sdk/` (JSON-RPC / WebSocket), receiving chat text tokens, live telemetry (`tool_start`, `subagent_spawn`), and `zod`-validated `update_canvas` patches.
-2. **Stage 2 — Pretext Measurement Pass (`@chenglou/pretext`):** `pretextMeasurer.ts` calls `prepareWithSegments(text, font)` (cached) and `layoutWithLines` / `layoutNextLine` in pure math (<1ms, zero DOM reflow) to compute exact line arrays and tight `(width, height)` boxes.
-3. **Stage 3 — Deterministic Geometry Solver (`elkjs` / `d3`):** Pretext `(w, h)` boxes feed `elkjs` (Blueprint & Timeline), `d3-scale`/`d3-shape` (Decision & Editorial), or `d3-force`/`d3-delaunay` (Concept Webs).
-4. **Stage 4 — Pure-SVG Rendering & Motion:** The Surface Registry (`RENDERERS[scene.surface]`) renders pure SVG `<g>`, `<path>`, and line-by-line `<text>`/`<tspan>` nodes layered with `roughjs`, `perfect-freehand`, `visx`, `KaTeX`, and `mathjs`, while `motion` springs animate transitions and `d3-zoom` flies the camera to `focus` targets.
+1. **Stage 1 — Cordis Event Stream & `zod` Validation (`web/src/types/scene.ts`, `web/src/store/sceneStore.ts`):** The Next.js frontend validates `CanvasUpdate` patches and `CordisStreamEvent` streams (`tool_start`, `tool_end`, `subagent_spawn`, `subagent_done`, `deliverable_patch`) against strict `zod` schemas (`CanvasUpdateSchema`) before applying atomic `Zustand` + `immer` updates (Phase 1 ships local `PHASE1_DEMO_STEPS` playback in `web/src/engine/demoPatches.ts`; Phase 2 connects live `dsh` `packages/sdk/` streaming).
+2. **Stage 2 — Pretext Measurement Pass (`web/src/engine/pretextMeasurer.ts`):** Calls `ensureFontsLoaded()` and `@chenglou/pretext` (`prepareWithSegments(text, font)`, `layoutWithLines`, and `layoutNextLine`) with bounded caching (and deterministic headless fallback for SSR/Node tests) in sub-millisecond pure math (zero DOM reflow) to compute exact line arrays, edge/kind pill dimensions, and outer `(width, height)` card boxes.
+3. **Stage 3 — Deterministic Geometry Solver (`web/src/engine/layoutSolver.ts`):** Imports `ELK` from `elkjs/lib/elk.bundled.js` (self-contained worker bundle safe for Next.js SSR/browser without `web-worker`) and `line` / `curveBasis` from `d3`. Consumes Pretext `(width, height)` node boxes and `measureEdgePill` dimensions, supports nested `SceneGroup` compound flattening, filters dangling edges, and emits unified absolute `PositionedNode`, `PositionedGroup`, and `RoutedEdge` SVG paths with `labelPosition` midpoints.
+4. **Stage 4 — Pure-SVG Rendering & Motion (`web/src/components/canvas/`):** `CanvasStage.tsx` orchestrates async font/measure/layout runs (with version cancellation) inside `SvgViewport.tsx` (`d3-zoom` pan/zoom, SVG `<pattern>` dot grid, programmatic `flyTo` / `fitToContent`) rendering `SvgEdgeLayer.tsx`, `SvgNodeCard.tsx` (`motion/react` springs with `{ stiffness: 240, damping: 26 }` and native `<text>`/`<tspan>`), and pure-SVG burnt-amber annotations—while Phase 3–4 extend the Surface Registry with `roughjs`, `perfect-freehand`, `visx`, `KaTeX`, `mathjs`, and standalone `.svg` style embedding.
 
 ## 4. Automatic Surface Selection & Scene Patch Protocol
 
@@ -74,34 +74,38 @@ All provider traffic runs through `dsh` (zero browser CORS issues, keys managed 
 | **Custom Endpoint** | `@ai-sdk/openai-compatible` | User-provided `baseURL` + `apiKey` + `modelId` | V1 Active |
 | **Offline (`llama.cpp` / `Ollama`)** | `@ai-sdk/openai-compatible` | `127.0.0.1:8080/v1`, `127.0.0.1:11434/v1` | On hold for V2 |
 
-## 6. Recommended Monorepo Structure
+## 6. Monorepo Structure (Current & Phased Modules)
 
 ```text
 vishwakarma/
-├── harness/                         # Pinned DeepSeek Harness (dsh) submodule / checkout
+├── harness.lock.json                # Pinned DeepSeek Harness commit (0.2.3-alpha.4)
+├── scripts/setup-harness.sh         # Clones & builds pinned dsh into gitignored harness/
+├── cordis.yml                       # Cordis plugin configuration
 ├── plugins/                         # Isolated Cordis plugins (safe from upstream dsh updates)
-│   ├── vishwakarma-providers/       # NIM, OpenRouter, OpenAI, Anthropic, Custom endpoints
-│   ├── vishwakarma-canvas/          # update_canvas zod tool + deliverable snapshots
-│   ├── vishwakarma-context/         # Waterfall canonical scene injection + compaction hook
-│   ├── vishwakarma-subagents/       # Parallel Critique & Declutter subagents
-│   └── vishwakarma-surfaces/        # Per-surface SKILL.md + hot-swappable schema plugins
+│   ├── vishwakarma-providers/       # Phase 0 preset contract; Phase 2 NIM/OpenRouter/OpenAI/Anthropic/Custom adapters
+│   ├── vishwakarma-canvas/          # Phase 0 update_canvas zod contract; Phase 2 ctx.tools & deliverables wiring
+│   ├── vishwakarma-context/         # (Phase 2) Waterfall canonical scene injection + compaction hook
+│   ├── vishwakarma-subagents/       # (Phase 3) Parallel Critique & Declutter subagents
+│   └── vishwakarma-surfaces/        # (Phase 2) Per-surface SKILL.md + hot-swappable schema plugins
 ├── web/                             # Next.js + React + Chocolate Truffle Material 3 UI
+│   ├── vitest.config.mts            # Vitest node test runner configuration (42 tests across 5 suites)
 │   └── src/
-│       ├── app/                     # globals.css (Chocolate Truffle tokens) + page.tsx
-│       ├── engine/                  # pretextMeasurer.ts, layoutSolver.ts, formulaRunner.ts, svgExporter.ts
-│       ├── store/                   # sceneStore.ts (Zustand + immer synced to dsh SDK)
+│       ├── app/                     # globals.css (Chocolate Truffle tokens), layout.tsx, page.tsx
+│       ├── lib/                     # dshClient.ts, providers.ts
+│       ├── types/                   # scene.ts (strict Zod + TS scene contracts) & scene.test.ts
+│       ├── engine/                  # pretextMeasurer.ts, layoutSolver.ts, demoPatches.ts, phase1Pipeline.test.ts (+ unit tests)
+│       │                            # (Phase 3-4: formulaRunner.ts, svgExporter.ts)
+│       ├── store/                   # sceneStore.ts (Zustand + immer) & sceneStore.test.ts
 │       └── components/
 │           ├── WorkspaceShell.tsx
 │           ├── TopHeaderBar.tsx
 │           ├── ProviderSettingsModal.tsx
-│           ├── chat/                # ChatPane, MessageBubble, NodeChip, TurnDiffPill, PromptComposer
+│           ├── chat/                # (Phase 3) ChatPane, MessageBubble, NodeChip, TurnDiffPill, PromptComposer
 │           └── canvas/
 │               ├── CanvasStage.tsx
 │               ├── SvgViewport.tsx
-│               ├── FloatingActionBar.tsx
-│               ├── primitives/      # SvgNodeCard, InkAnnotationLayer
-│               └── surfaces/        # Graph, Simulation, Editorial, Stepper, Decision, Wireframe, Timeline, Whiteboard
-├── prototype/
-│   └── vishwakarma_showcase.html    # Interactive 7-mode Chocolate Truffle UI prototype
-└── docs/                            # TODO.md, AIM.md, rules.md, purpose.md, design.md, architecture.md, techstack.md
+│               ├── FloatingActionBar.tsx    # (Phase 3)
+│               ├── primitives/              # SvgNodeCard.tsx, SvgEdgeLayer.tsx (+ Phase 3 InkAnnotationLayer)
+│               └── surfaces/                # (Phase 3) Graph, Simulation, Editorial, Stepper, Decision, Wireframe, Timeline, Whiteboard
+└── docs/                            # AIM.md, architecture.md, SYSTEM_DESIGN.md, design.md, rules.md, WORKFLOW.md, TODO.md, DECISIONS.md, purpose.md, techstack.md
 ```

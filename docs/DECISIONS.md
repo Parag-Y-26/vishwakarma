@@ -1,0 +1,70 @@
+# Project Vishwakarma — Architectural & Engineering Decisions
+
+Chronological record of major technical decisions, rationale, and implications for Vishwakarma.
+
+---
+
+## ADR-001 — Build on Pinned DeepSeek Harness (`dsh`) via Isolated Cordis Plugins
+- **Date:** 2026-12-05
+- **Status:** Accepted
+- **Decision:** Pin `deepseek-ai/deepseek-harness` at release `0.2.3-alpha.4` (commit `da0d9842537f4ce472691d53ad9467eaa5a0b0a8` in `harness.lock.json`, cloned via `scripts/setup-harness.sh` into gitignored `harness/`) and isolate all Vishwakarma backend behavior inside `plugins/vishwakarma-*` configured through `cordis.yml`.
+- **Why:** Reuses `dsh` durable sessions (`packages/session/`), turn deliverables (`packages/deliverables/`), context compaction (`packages/compaction/`), credentials (`packages/credentials/`), MCP/LSP/FS grounding, and subagents (`packages/subagent/`) without risking merge conflicts when upgrading upstream developer-preview `dsh` releases.
+- **Consequences:** All plugin effects must mount via `ctx.effect()` / `ctx.on()`; upstream `harness/` source must never be edited directly.
+
+## ADR-002 — Measurement-First Pure-SVG Engine (`@chenglou/pretext` + `elkjs`/`d3`, Zero `<foreignObject>`)
+- **Date:** 2026-12-05
+- **Status:** Accepted
+- **Decision:** Measure all multiline node labels and editorial copy in pure JavaScript using `@chenglou/pretext` (`prepareWithSegments`, `layoutWithLines`, `layoutNextLine`) prior to running deterministic layout (`elkjs`, `d3-force`, `d3-scale`), and render strictly native SVG `<text>` / `<tspan>` primitives inside `<SvgViewport>`.
+- **Why:** Eliminates DOM reflow bottlenecks, prevents clipped or overlapping boxes caused by LLM-guessed coordinates or `<foreignObject>` scaling bugs, and guarantees clean standalone `.svg` exports.
+- **Consequences:** Requires a font-load guard (`document.fonts.ready`) and deterministic wrapping cache in `web/src/engine/pretextMeasurer.ts` before geometry calculation.
+
+## ADR-003 — Semantic `update_canvas` Patch Protocol + Cordis Scene Compaction
+- **Date:** 2026-12-05
+- **Status:** Accepted
+- **Decision:** Constrain the LLM to emit strict `zod`-validated semantic scene operations (`switch_surface` and incremental `patch_scene` ops) rather than raw SVG coordinates, paired with a Phase 2 Cordis `waterfall` context hook that compacts historical patch logs into a ~250-token canonical Scene Graph summary per turn.
+- **Why:** Prevents full-canvas wipes on incremental turns, enables 60fps spring morphing from prior `(x, y)` coordinates (`motion/react`), and keeps 20–50+ turn sessions within token budgets.
+- **Consequences:** All scene mutations pass through a canonical TypeScript + Zod contract (`plugins/vishwakarma-canvas/src/index.ts` and `web/src/types/scene.ts`).
+
+## ADR-004 — Auto-Selected Surface Skill Packs & Entity ID Carry-Over
+- **Date:** 2026-12-05
+- **Status:** Accepted
+- **Decision:** Package the 8 visual surfaces (`graph`, `simulation`, `editorial`, `stepper`, `decision`, `wireframe`, `timeline`, `whiteboard`) as on-demand `dsh` Skill packs + hot-swappable Cordis plugins, while preserving entity `id` values across `switch_surface` transitions (`carryOverIds`).
+- **Why:** Keeps the base LLM router prompt small and ensures inline chat `[Node Chips]` and `dsh` session replay stay tethered to the same logical entities even as the diagram evolves across surfaces.
+
+## ADR-005 — Multi-Provider BYOK in V1; Offline Local Models, Desktop App & CRDTs Deferred to V2
+- **Date:** 2026-12-05
+- **Status:** Accepted
+- **Decision:** Ship V1 with 5 cloud/custom BYOK providers (`nvidia-nim`, `openrouter`, `openai`, `anthropic`, `custom`) routed server-side via Vercel AI SDK adapters inside `plugins/vishwakarma-providers`, while parking `llama.cpp` / `Ollama`, desktop packaging, and multi-user CRDT sync for V2.
+- **Why:** Accelerates V1 web delivery while keeping all provider interfaces OpenAI-compatible so local endpoints drop in cleanly in V2.
+
+## ADR-006 — Chocolate Truffle + Modern Material 3 Visual Design System
+- **Date:** 2026-12-05
+- **Status:** Accepted
+- **Decision:** Standardize the UI on Chocolate Truffle tokens (`--cream: #FDFBD4`, `--espresso: #38240D`, `--cocoa: #713600`, `--amber: #C05800`, `--backdrop: #F4EFE4`), floating `24px` rounded cards (`m3-card`), `Inter` + `JetBrains Mono` typography, and `20px` SVG dot-grid drafting paper (`web/src/app/globals.css`).
+
+## ADR-007 — Preserve Lowercase Core Docs Alongside Uppercase Engineering Specs
+- **Date:** 2026-12-06
+- **Status:** Accepted
+- **Decision:** Keep existing lowercase documentation files (`architecture.md`, `design.md`, `purpose.md`, `rules.md`, `techstack.md`, `TODO.md`) alongside `AIM.md` untouched as canonical references, and add `SYSTEM_DESIGN.md`, `WORKFLOW.md`, and `DECISIONS.md` to complete the document-driven engineering set.
+- **Why:** Avoids breaking `README.md` links and avoids Windows case-insensitive NTFS file overwrites (where `DESIGN.md` would collide with `design.md`), while satisfying full system design, workflow, and ADR coverage.
+
+## ADR-008 — Phase 0 Audit Findings & Phase 1 Contract/Testing Alignment
+- **Date:** 2026-12-06
+- **Status:** Accepted
+- **Decision:** Keep Phase 0 `TODO.md` checkmarks aligned to the committed Phase 0 scaffold while logging verified Phase 0 implementation gaps for Phase 1/2 resolution:
+  1. `harness/` is intentionally gitignored and not yet cloned on disk (`pnpm setup:harness` requires bash/WSL/Git Bash before Phase 2 plugin runtime tests).
+  2. `plugins/vishwakarma-canvas/src/index.ts` currently implements a Phase 0 subset (`switch_surface` without `payload`, and `patch_scene` without `group_nodes` / `add_annotation`); `web/src/types/scene.ts` defines the full Phase 1 frontend contract first, and `plugins/vishwakarma-canvas` will synchronize in Phase 2.
+  3. `ProviderSettingsModal.tsx` (`useState(config)` on mount) needs draft synchronization with hydrated `localStorage` config, and `providers.ts` temporary `apiKey` storage in `localStorage` must move exclusively to `dsh` `packages/credentials/` in Phase 2.
+  4. `web/package.json` pre-installed `zustand`, `immer`, and `zod` in Phase 0, and added `vitest` (`5.1.2`, `"test": "vitest run"` + `web/vitest.config.mts`) alongside Phase 1 canvas packages (`@chenglou/pretext` `1.0.0`, `elkjs` `0.12.2`, `d3` `7.9.2`, `motion` `15.0.1`) for deterministic unit and pipeline testing.
+- **Why:** Gives Phase 1 and Phase 2 contributors an accurate baseline without mutating Phase 0 UI/plugin code prematurely.
+
+## ADR-009 — Phase 1 Pure-SVG Engine Implementation & Bundled ELK / Pretext Choices
+- **Date:** 2026-12-06
+- **Status:** Accepted
+- **Decision:** Standardize the completed Phase 1 frontend pipeline around:
+  1. **Canonical Contract (`web/src/types/scene.ts`):** Strict Zod + TS schemas with `SceneNodeChangesSchema` omitting `.default()` so partial `update_node` patches never overwrite existing `kind` or `status` fields.
+  2. **`elkjs/lib/elk.bundled.js` Import (`web/src/engine/layoutSolver.ts`):** Import the self-contained bundled ELK module rather than `elkjs/lib/main.js` (which calls `require('web-worker')` and fails in Next.js/browser bundles).
+  3. **`@chenglou/pretext` v1.0.0 API & Headless Fallback (`web/src/engine/pretextMeasurer.ts`):** Use v1.0.0's `layoutNextLine(prepared, maxWidth, start?)` argument order (`maxWidth` second, optional cursor third), measure outer node card boxes, kind pills, group label pills, and `#38240D` edge pills (`SvgNodeCard.tsx`, `SvgEdgeLayer.tsx`) via Pretext rather than character-width heuristics, and provide a deterministic fallback when headless Node lacks 2D canvas `measureText`.
+  4. **Pure-SVG Stage Separation (`SvgViewport.tsx`, `CanvasStage.tsx`, `WorkspaceShell.tsx`):** Render the `#FDFBD4` cream rect and `#713600` 20px `<pattern id="vishwakarma-dot-grid">` inside `#vishwakarma-canvas-svg` while keeping interactive Chocolate Truffle HUD overlays outside `<svg>` so `XMLSerializer` `.svg` exports stay clean and `<foreignObject>`-free.
+  5. **Automated Verification Baseline:** Verified via `vitest` (`42` tests passing across `scene.test.ts`, `sceneStore.test.ts`, `pretextMeasurer.test.ts`, `layoutSolver.test.ts`, and `phase1Pipeline.test.ts` running `demoPatches.ts` `PHASE1_DEMO_STEPS`), `pnpm -r typecheck`, `pnpm --filter @vishwakarma/web build`, and SSR check.
+- **Why:** Prevents Next.js bundler/worker failures, guarantees identical Pretext bounding boxes across ELK and React SVG nodes, and locks in regression coverage before Phase 2 DeepSeek Harness integration.
