@@ -53,6 +53,22 @@ function validationMessage(error: z.ZodError): string[] {
   });
 }
 
+function normalizeModelArgs(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw;
+  const record = { ...(raw as Record<string, unknown>) };
+  for (const key of ['payload', 'ops'] as const) {
+    const value = record[key];
+    if (typeof value === 'string') {
+      try {
+        record[key] = JSON.parse(value);
+      } catch {
+        // Leave as-is so Zod reports the validation error clearly.
+      }
+    }
+  }
+  return record;
+}
+
 /** Create the strict semantic update_canvas tool bound to one CanvasService. */
 export function createUpdateCanvasTool(host: CanvasToolHost): ToolDefinition {
   return {
@@ -78,7 +94,7 @@ export function createUpdateCanvasTool(host: CanvasToolHost): ToolDefinition {
     },
     async execute(args, exec) {
       if (!exec.agent) throw new ToolContextUnavailableError('update_canvas requires an agent Session');
-      const parsed = CanvasUpdateSchema.safeParse(args);
+      const parsed = CanvasUpdateSchema.safeParse(normalizeModelArgs(args));
       if (!parsed.success) throw new ToolArgsError(validationMessage(parsed.error));
       if (parsed.data.action === 'switch_surface' && !host.autoSelectSurface()) {
         throw new ToolArgsError(['automatic surface selection is disabled for this composition']);
