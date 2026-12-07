@@ -23,6 +23,7 @@ import { computeSurfaceFitLayout } from '@/engine/surfaces/surfaceLayout';
 import { InkAnnotationLayer } from '@/components/canvas/primitives/InkAnnotationLayer';
 import { SvgEdgeLayer } from '@/components/canvas/primitives/SvgEdgeLayer';
 import { SvgNodeCard } from '@/components/canvas/primitives/SvgNodeCard';
+import { useAutoNodeMedia } from '@/lib/useAutoNodeMedia';
 import { DecisionHudControls, DecisionSvgLayer } from '@/components/canvas/surfaces/DecisionSurface';
 import { EditorialSvgLayer } from '@/components/canvas/surfaces/EditorialSurface';
 import { SimulationHudControls, SimulationSvgLayer } from '@/components/canvas/surfaces/SimulationSurface';
@@ -56,6 +57,7 @@ const DECISION_PLOT_BOX = { x: 48, y: 74, width: 420, height: 320 } as const;
  * per scene turn without mutating snapshot history.
  */
 export function useSurfaceController(snapshot: SceneSnapshot) {
+  useAutoNodeMedia(snapshot.activeSurface, snapshot.nodes, snapshot.nodeOrder);
   const [simOverrides, setSimOverrides] = useState<Record<string, number>>({});
   const [stepperIndex, setStepperIndex] = useState(0);
   const [stepperPlaying, setStepperPlaying] = useState(false);
