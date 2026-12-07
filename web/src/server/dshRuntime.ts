@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials';
@@ -86,6 +86,11 @@ export interface DshProviderStatus {
   preferences: ProviderPreferences;
   configuredProviders: Record<ProviderId, boolean>;
   hasActiveApiKey: boolean;
+}
+
+export interface DshPersistedSessionSummary {
+  id: string;
+  updatedAt: number;
 }
 
 /** Raised when a requested persisted dsh session cannot be found in storage. */
@@ -273,6 +278,29 @@ export class DshRuntimeManager {
         return snapshot !== undefined;
       } catch {
         return false;
+      }
+    });
+  }
+
+  listSessions(): Promise<DshPersistedSessionSummary[]> {
+    return this.serialize(async () => {
+      const sessionsRoot = join(DSH_HOME, 'sessions');
+      try {
+        const entries = await readdir(sessionsRoot, { withFileTypes: true });
+        const summaries: DshPersistedSessionSummary[] = [];
+        for (const entry of entries) {
+          if (entry.name.startsWith('.')) continue;
+          const id = entry.name.replace(/\.(jsonl|zst|json)(\.zst)?$/i, '');
+          if (!id) continue;
+          const info = await stat(join(sessionsRoot, entry.name)).catch(() => null);
+          if (!info) continue;
+          summaries.push({ id, updatedAt: Math.round(info.mtimeMs) });
+        }
+        return summaries
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, 25);
+      } catch {
+        return [];
       }
     });
   }

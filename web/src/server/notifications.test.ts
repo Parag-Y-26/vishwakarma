@@ -38,7 +38,7 @@ describe('projectNotification', () => {
     ]);
   });
 
-  it('tracks tool calls across tool/call and tool/result including errors', () => {
+  it('tracks tool calls across tool/call and tool/result including input/output previews and errors', () => {
     const toolNames = new Map<string, string>();
 
     expect(projectNotification(notify('session.event', {
@@ -46,10 +46,16 @@ describe('projectNotification', () => {
       event: {
         type: 'tool/call',
         time: 100,
-        data: { callId: 'c-1', name: 'update_canvas' },
+        data: { callId: 'c-1', name: 'update_canvas', arguments: { action: 'patch_scene' } },
       },
     }), toolNames)).toEqual([
-      { type: 'tool_start', toolName: 'update_canvas', callId: 'c-1', timestamp: 100 },
+      {
+        type: 'tool_start',
+        toolName: 'update_canvas',
+        callId: 'c-1',
+        input: '{"action":"patch_scene"}',
+        timestamp: 100,
+      },
     ]);
 
     expect(projectNotification(notify('session.event', {
@@ -60,7 +66,7 @@ describe('projectNotification', () => {
         data: { message: { toolCallId: 'c-1', isError: false, content: [{ type: 'text', text: 'ok' }] } },
       },
     }), toolNames)).toEqual([
-      { type: 'tool_end', toolName: 'update_canvas', callId: 'c-1', ok: true, timestamp: 120 },
+      { type: 'tool_end', toolName: 'update_canvas', callId: 'c-1', ok: true, output: 'ok', timestamp: 120 },
     ]);
 
     expect(projectNotification(notify('session.event', {
@@ -88,7 +94,7 @@ describe('projectNotification', () => {
     ]);
   });
 
-  it('projects canvas/updated deliverables and assistant messages', () => {
+  it('projects canvas/updated deliverables, reasoning, streaming deltas, usage, and assistant messages', () => {
     const toolNames = new Map<string, string>();
     const patch = { action: 'patch_scene', ops: [] };
 
@@ -134,12 +140,51 @@ describe('projectNotification', () => {
         time: 210,
         data: {
           message: {
-            content: [{ type: 'text', text: 'Hello ' }, { type: 'tool-call' }, { type: 'text', text: 'world' }],
+            content: [
+              { type: 'reasoning', text: 'Planning graph layout.' },
+              { type: 'text', text: 'Hello ' },
+              { type: 'tool-call' },
+              { type: 'text', text: 'world' },
+            ],
           },
         },
       },
     }), toolNames)).toEqual([
+      { type: 'reasoning_message', text: 'Planning graph layout.', timestamp: 210 },
       { type: 'assistant_message', text: 'Hello world', timestamp: 210 },
+    ]);
+
+    expect(projectNotification(notify('session.event', {
+      sessionId: 's-2',
+      event: {
+        type: 'text/delta',
+        time: 211,
+        data: { delta: 'Hi' },
+      },
+    }), toolNames)).toEqual([
+      { type: 'assistant_delta', delta: 'Hi', timestamp: 211 },
+    ]);
+
+    expect(projectNotification(notify('session.event', {
+      sessionId: 's-2',
+      event: {
+        type: 'reasoning/delta',
+        time: 212,
+        data: { delta: 'Thinking...' },
+      },
+    }), toolNames)).toEqual([
+      { type: 'reasoning_delta', delta: 'Thinking...', timestamp: 212 },
+    ]);
+
+    expect(projectNotification(notify('session.event', {
+      sessionId: 's-2',
+      event: {
+        type: 'llm/usage',
+        time: 213,
+        data: { inputTokens: 120, outputTokens: 45, reasoningTokens: 15 },
+      },
+    }), toolNames)).toEqual([
+      { type: 'usage', inputTokens: 120, outputTokens: 45, reasoningTokens: 15, totalTokens: 165, timestamp: 213 },
     ]);
 
     // Tool-only assistant message with no text must not emit an empty assistant_message
