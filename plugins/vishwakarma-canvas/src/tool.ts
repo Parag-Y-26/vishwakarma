@@ -59,9 +59,9 @@ export function createUpdateCanvasTool(host: CanvasToolHost): ToolDefinition {
     name: 'update_canvas',
     environment: 'independent',
     description:
-      'Update the living SVG canvas with semantic scene operations, never SVG markup or coordinates. '
-      + 'Choose the surface that best matches the user intent, preserve entity ids with carryOverIds when changing surfaces, and use patch_scene for incremental edits. '
-      + 'Follow the active surface skill for payload conventions. Full patches are persisted; the result contains counts only.',
+      'PRIMARY VISUAL OUTPUT TOOL: Render and update the living SVG canvas with semantic scene operations (never raw SVG markup, coordinates, or standalone .html files on disk). '
+      + 'Use action="switch_surface" to pick the best surface: "simulation" for interactive sliders/variables/mathjs formulas (with payload.config.variables, formulas, capacities, title, unit), "graph" for diagrams/flows, "stepper" for step-by-step walkthroughs, "decision" for trade-offs, "timeline" for schedules, "editorial" for explainers, "wireframe" for UI mockups, or "whiteboard" for sketches. '
+      + 'Use action="patch_scene" for incremental edits, and preserve entity ids with carryOverIds when switching surfaces.',
     parameters: CANVAS_UPDATE_TOOL_PARAMETERS,
     output: {
       schema: UpdateCanvasOutputSchema,

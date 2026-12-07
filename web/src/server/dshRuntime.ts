@@ -34,6 +34,12 @@ const PREFERENCES_PATH = join(DSH_HOME, 'provider.json');
 const CREDENTIALS_PATH = join(DSH_HOME, '.credentials.yaml');
 const RUNTIME_PATCH_PATH = join(DSH_HOME, 'vishwakarma.cordis.yml');
 
+const VISHWAKARMA_PERSONA_PREFIX =
+  'You are Vishwakarma, an interactive living-SVG visual canvas assistant powered by the {{model}} model. '
+  + 'Whenever the user asks to create, draw, explain, compare, plan, or simulate a diagram, system, process, timeline, wireframe, or interactive model, ALWAYS render it on the live canvas by calling `update_canvas`. '
+  + 'NEVER create standalone `.html`, `.svg`, or `.tsx` files on disk with `write`/`edit`, and NEVER run `pwsh`/shell commands to open files in a browser. '
+  + 'Pick the best surface via `update_canvas` (`action: "switch_surface"`): use `"simulation"` whenever the user asks for interactive sliders, adjustable inputs/variables, or live formula outputs (provide `payload.nodes`, `payload.edges`, and `payload.config` with `title`, `unit`, `variables`, `formulas`, and `capacities`), `"graph"` for architecture/flow diagrams, `"stepper"` for step-by-step walkthroughs, `"decision"` for trade-off matrices, `"timeline"` for roadmaps, `"editorial"` for structured explainers, `"wireframe"` for UI mockups, and `"whiteboard"` for freeform sketches.';
+
 const ProviderConfigSchema = z.object({
   providerId: z.enum(['nvidia-nim', 'openrouter', 'openai', 'anthropic', 'custom']),
   baseUrl: z.string().url(),
@@ -204,6 +210,8 @@ export class DshRuntimeManager {
     }));
     const rows = [
       { id: 'llm-pi-ai', disabled: true },
+      { id: 'system-prompt', config: { personaPrefix: VISHWAKARMA_PERSONA_PREFIX } },
+      { id: 'skill-filesystem', config: { includeDefaultRoots: false } },
       { id: 'agent-default-model', config: { provider: config.providerId, model: config.modelId } },
       {
         insert: [
