@@ -10,6 +10,7 @@ import {
   type WordBreakMode,
 } from '@chenglou/pretext';
 import type { MeasuredLine, MeasuredText, SceneNode } from '@/types/scene';
+import { getExplicitVisualHeight } from '@/lib/nodeVisuals';
 
 /**
  * Supported whitespace normalization modes matching `@chenglou/pretext`.
@@ -995,8 +996,9 @@ export function measureNodeCard(
   const titleHeight = titleBlock.height;
   const subtitleHeight = hasSubtitleLines ? subtitleBlock.height : 0;
   const effectiveGap = titleBlock.lineCount > 0 && hasSubtitleLines ? subtitleGap : 0;
+  const visualHeaderHeight = getExplicitVisualHeight(node.visual);
   const height = roundPx(
-    Math.max(minHeight, titleHeight + effectiveGap + subtitleHeight + paddingY * 2),
+    Math.max(minHeight, visualHeaderHeight + titleHeight + effectiveGap + subtitleHeight + paddingY * 2),
   );
 
   return {
