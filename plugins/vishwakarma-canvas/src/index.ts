@@ -12,6 +12,7 @@ import {
   type CanvasUpdatedEventData,
   type SceneSnapshot,
 } from './scene.ts';
+import { createSearchVisualMediaTool } from './media-tool.ts';
 import { createUpdateCanvasTool, type UpdateCanvasResult } from './tool.ts';
 
 const SURFACES = [
@@ -68,6 +69,7 @@ export default class CanvasService extends Service {
       snapshot: (session) => this.snapshot(session),
       commit: (agent, callId, update) => this.commit(agent, callId, update),
     }));
+    yield this.ctx.tools.register(createSearchVisualMediaTool());
   }
 
   /** Fold the Session's durable canvas events without retaining another scene copy. */

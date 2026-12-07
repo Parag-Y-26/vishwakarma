@@ -56,6 +56,33 @@ export const SceneMetaValueSchema = z.union([z.string(), z.number().finite(), z.
 export type SceneMetaValue = z.infer<typeof SceneMetaValueSchema>;
 
 /**
+ * Optional visual media attached to a scene node: a loading shimmer placeholder,
+ * a built-in pure-SVG sticker, a safe HTTPS internet image, or a sanitized inline SVG illustration.
+ */
+export const NodeVisualSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('loading'),
+    label: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal('sticker'),
+    stickerId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal('image'),
+    url: z.string().url(),
+    alt: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal('svg'),
+    svg: z.string().min(4).max(8000),
+    viewBox: z.string().default('0 0 80 48'),
+  }),
+]);
+
+export type NodeVisual = z.infer<typeof NodeVisualSchema>;
+
+/**
  * Semantic graph/canvas node emitted by the LLM via `update_canvas`.
  * Wire-compatible with `plugins/vishwakarma-canvas`.
  */
@@ -66,6 +93,7 @@ export const SceneNodeSchema = z.object({
   kind: z.string().default('default'),
   status: NodeStatusSchema.default('normal'),
   groupId: z.string().min(1).optional(),
+  visual: NodeVisualSchema.optional(),
   meta: z.record(z.string(), SceneMetaValueSchema).optional(),
 });
 
@@ -81,6 +109,7 @@ export const SceneNodeChangesSchema = z.object({
   kind: z.string().optional(),
   status: NodeStatusSchema.optional(),
   groupId: z.string().min(1).optional(),
+  visual: NodeVisualSchema.optional(),
   meta: z.record(z.string(), SceneMetaValueSchema).optional(),
 });
 

@@ -38,6 +38,21 @@ const meta = {
   additionalProperties: true,
 };
 
+const nodeVisual = {
+  type: 'object',
+  description: 'Optional visual media for the node: { type: "sticker", stickerId }, { type: "image", url, alt? }, or { type: "svg", viewBox?, svg }.',
+  properties: {
+    type: { type: 'string', enum: ['sticker', 'image', 'svg'] },
+    stickerId: { type: 'string', minLength: 1 },
+    url: { type: 'string', minLength: 1 },
+    alt: { type: 'string' },
+    svg: { type: 'string', minLength: 4 },
+    viewBox: { type: 'string' },
+  },
+  required: ['type'],
+  additionalProperties: false,
+};
+
 const node = {
   type: 'object',
   additionalProperties: false,
@@ -48,6 +63,7 @@ const node = {
     kind: string(),
     status,
     groupId: string(),
+    visual: nodeVisual,
     meta,
   },
   required: ['id', 'label'],
@@ -62,6 +78,7 @@ const nodeChanges = {
     kind: string(),
     status,
     groupId: string(),
+    visual: nodeVisual,
     meta,
   },
 };

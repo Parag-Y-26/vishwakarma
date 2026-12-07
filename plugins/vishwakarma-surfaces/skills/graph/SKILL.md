@@ -17,3 +17,9 @@ If the user's request is better served by another Vishwakarma surface, immediate
 - **`editorial`**: Structured visual explainers and briefings.
 - **`wireframe`**: UI layout mockups.
 - **`whiteboard`**: Freeform sketches and brainstorming.
+
+## Visual Media on Nodes (`node.visual`)
+- Enrich key nodes with `visual` instead of plain text boxes:
+  - `{ "type": "sticker", "stickerId": "bauxite-ore" | "crusher" | "digester" | "clarifier" | "precipitator" | "rotary-kiln" | "electrolysis-cell" | "ingot" | "recycle" | "sun" | "leaf" | "beaker" | "bolt" | "server" | "database" }`
+  - `{ "type": "image", "url": "<verified https thumbnailUrl from search_visual_media>", "alt": "..." }` — ALWAYS call `search_visual_media` first; never invent or guess Wikimedia URLs in `meta.imageUrl`.
+  - `{ "type": "svg", "viewBox": "0 0 80 48", "svg": "<path .../>" }` — pure SVG primitives only (no scripts, foreignObject, or external links).
