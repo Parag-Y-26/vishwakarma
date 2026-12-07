@@ -7,6 +7,7 @@ import ELK, {
 } from 'elkjs/lib/elk.bundled.js';
 import { curveBasis, line } from 'd3';
 import { measureEdgePill } from '@/engine/pretextMeasurer';
+import { resolveEdgeLabelPositions } from '@/engine/spatialOverlap';
 import type {
   MeasuredText,
   Point,
@@ -44,10 +45,10 @@ export interface SolveLayoutInput {
 const DEFAULT_NODE_WIDTH = 180;
 const DEFAULT_NODE_HEIGHT = 68;
 const DEFAULT_DIRECTION: 'RIGHT' | 'DOWN' = 'RIGHT';
-const DEFAULT_NODE_SPACING = 44;
-const DEFAULT_LAYER_SPACING = 76;
+const DEFAULT_NODE_SPACING = 52;
+const DEFAULT_LAYER_SPACING = 92;
 const DEFAULT_GROUP_PADDING = 24;
-const GROUP_LABEL_HEADROOM = 18;
+const GROUP_LABEL_HEADROOM = 28;
 const EDGE_PILL_MIN_WIDTH = 36;
 const ROOT_ELK_ID = '__root__';
 const NODE_ELK_PREFIX = 'node:';
@@ -681,9 +682,11 @@ export async function solveSceneLayout(
     };
   });
 
+  const resolvedEdges = resolveEdgeLabelPositions(routedEdges, positionedNodes, positionedGroups);
+
   return {
     nodes: positionedNodes,
-    edges: routedEdges,
+    edges: resolvedEdges,
     groups: positionedGroups,
   };
 }
