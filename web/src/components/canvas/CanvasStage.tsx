@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { PHASE1_DEMO_STEPS } from '@/engine/demoPatches';
 import { solveSceneLayout } from '@/engine/layoutSolver';
+import { getExplicitVisualHeight } from '@/lib/nodeVisuals';
 import {
   ensureFontsLoaded,
   measureSceneNodes,
@@ -61,7 +62,7 @@ export function computeGeometrySignature(snapshot: SceneSnapshot): string {
   const nodeEntries = snapshot.nodeOrder.flatMap((id) => {
     const node = snapshot.nodes[id];
     if (!node) return [];
-    return [[id, node.label, node.subtitle ?? '', node.kind, node.groupId ?? '']];
+    return [[id, node.label, node.subtitle ?? '', node.kind, node.groupId ?? '', getExplicitVisualHeight(node.visual)]];
   });
 
   const edgeEntries = snapshot.edgeOrder.flatMap((id) => {
