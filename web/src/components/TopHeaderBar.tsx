@@ -10,6 +10,7 @@ interface TopHeaderBarProps {
   turnLabel: string;
   providerConfig: ProviderConfig;
   dshConnected: boolean;
+  hasActiveApiKey?: boolean;
   onSelectSurface?: (surface: SurfaceType) => void;
   surfaceSwitchDisabled?: boolean;
   onOpenProviders: () => void;
@@ -21,6 +22,7 @@ export function TopHeaderBar({
   turnLabel,
   providerConfig,
   dshConnected,
+  hasActiveApiKey = true,
   onSelectSurface,
   surfaceSwitchDisabled = false,
   onOpenProviders,
@@ -58,6 +60,13 @@ export function TopHeaderBar({
 
   const providerLabel =
     PROVIDER_PRESETS.find((p) => p.id === providerConfig.providerId)?.label ?? 'Provider';
+  const providerReady =
+    dshConnected && (hasActiveApiKey || providerConfig.providerId === 'custom');
+  const providerTitle = !dshConnected
+    ? `dsh is offline — click to configure ${providerLabel}`
+    : !providerReady
+      ? `API key required for ${providerLabel}`
+      : `${providerLabel} ready`;
 
   return (
     <header className="w-full px-4 pt-3 pb-2 flex flex-wrap items-center justify-between gap-3">
@@ -173,6 +182,7 @@ export function TopHeaderBar({
         <button
           type="button"
           onClick={onOpenProviders}
+          title={providerTitle}
           className="px-3 py-1.5 text-xs font-medium m3-pill inline-flex items-center gap-1.5 transition-opacity hover:opacity-85"
           style={{
             background: '#FFFFFF',
@@ -182,7 +192,7 @@ export function TopHeaderBar({
         >
           <span
             className="w-2 h-2 rounded-full"
-            style={{ background: dshConnected ? '#16A34A' : 'var(--amber)' }}
+            style={{ background: providerReady ? '#16A34A' : 'var(--amber)' }}
           />
           <SlidersHorizontal className="w-3.5 h-3.5 text-cocoa" />
           <span>{providerLabel}</span>
