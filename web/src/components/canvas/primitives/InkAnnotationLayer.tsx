@@ -2,6 +2,7 @@
 
 import { motion } from 'motion/react';
 import { measureEdgePill } from '@/engine/pretextMeasurer';
+import { resolveAnnotationNotePositions } from '@/engine/spatialOverlap';
 import {
   buildFreehandArrowPaths,
   buildFreehandCirclePath,
@@ -46,6 +47,8 @@ export function InkAnnotationLayer({ annotations, layout }: InkAnnotationLayerPr
     return null;
   }
 
+  const resolvedNotePositions = resolveAnnotationNotePositions(annotations, layout);
+
   return (
     <g data-layer="annotations" data-ink-engine="perfect-freehand" pointerEvents="none" style={{ userSelect: 'none' }}>
       {annotations.map((ann) => {
@@ -58,8 +61,11 @@ export function InkAnnotationLayer({ annotations, layout }: InkAnnotationLayerPr
         const cx = targetBox.x + targetBox.width / 2;
         const displayNote = formatAnnotationNote(ann.note);
         const pillMeasure = displayNote ? measureEdgePill(displayNote) : null;
-        const notePillY =
-          ann.style === 'arrow'
+        const resolvedNotePos = resolvedNotePositions[ann.id];
+        const notePillX = resolvedNotePos ? resolvedNotePos.x : cx;
+        const notePillY = resolvedNotePos
+          ? resolvedNotePos.y
+          : ann.style === 'arrow'
             ? targetBox.y - 34
             : targetBox.y + targetBox.height + 24;
 
@@ -140,7 +146,7 @@ export function InkAnnotationLayer({ annotations, layout }: InkAnnotationLayerPr
             {displayNote && pillMeasure && (
               <g>
                 <rect
-                  x={cx - pillMeasure.width / 2}
+                  x={notePillX - pillMeasure.width / 2}
                   y={notePillY - pillMeasure.height / 2}
                   width={pillMeasure.width}
                   height={pillMeasure.height}
@@ -150,7 +156,7 @@ export function InkAnnotationLayer({ annotations, layout }: InkAnnotationLayerPr
                   strokeWidth={1.3}
                 />
                 <text
-                  x={cx}
+                  x={notePillX}
                   y={notePillY + 3.4}
                   textAnchor="middle"
                   fontSize={10.5}

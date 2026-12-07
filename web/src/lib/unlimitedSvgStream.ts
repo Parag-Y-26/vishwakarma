@@ -6,6 +6,7 @@ import {
   type InteractiveSvgResult,
   type SvgLayerManifest,
 } from './unlimitedSvgPrep';
+import { trimToLastCompleteSvgElement } from './universalSvgPrompt';
 
 export const STREAM_THROTTLE_MS = 150;
 
@@ -47,10 +48,16 @@ const SseDeltaSchema = z.object({
 
 export interface StreamUnlimitedSvgTraceParams {
   preparedImageDataUrl: string;
-  endpoint: string;
+  endpoint?: string;
   apiKey?: string;
   imageMode: 'diagram' | 'photo';
   model?: string;
+  /** Route through the active dsh provider (NIM/OpenRouter/OpenAI/etc.) instead of a Kaggle tunnel. */
+  useActiveProvider?: boolean;
+  /** Automatically chain follow-up takes when a complex SVG truncates before `</svg>`. */
+  autoContinue?: boolean;
+  /** Maximum chained takes when `autoContinue` is enabled (default 4, capped at 6). */
+  maxTakes?: number;
   signal: AbortSignal;
   throttleMs?: number;
   fetchImpl?: typeof fetch;
@@ -72,41 +79,11 @@ export async function streamUnlimitedSvgTrace(
 ): Promise<TraceProgressSnapshot> {
   const fetchFn = params.fetchImpl ?? fetch;
   const baseThrottleMs = params.throttleMs ?? STREAM_THROTTLE_MS;
+  const maxTakes = params.autoContinue
+    ? Math.min(6, Math.max(1, Math.round(params.maxTakes ?? 4)))
+    : 1;
 
-  const response = await fetchFn('/api/unlimited-svg', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal: params.signal,
-    body: JSON.stringify({
-      preparedImageDataUrl: params.preparedImageDataUrl,
-      endpoint: params.endpoint.trim(),
-      ...(params.apiKey?.trim() ? { apiKey: params.apiKey.trim() } : {}),
-      imageMode: params.imageMode,
-      ...(params.model ? { model: params.model } : {}),
-    }),
-  });
-
-  if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as {
-      error?: string;
-      detail?: string;
-    } | null;
-    throw new UnlimitedSvgHttpError(
-      response.status,
-      payload?.error ?? `Unlimited-SVG request failed (HTTP ${response.status})`,
-      payload?.detail,
-    );
-  }
-
-  if (!response.body) {
-    throw new UnlimitedSvgHttpError(503, 'Unlimited-SVG returned no event stream.');
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
   const byteEncoder = new TextEncoder();
-
-  let sseBuffer = '';
   let rawSvgText = '';
   let totalBytes = 0;
   let lastEmitAt = 0;
@@ -171,29 +148,85 @@ export async function streamUnlimitedSvgTrace(
     return false;
   };
 
+  const trimmedEndpoint = params.endpoint?.trim();
+
   try {
-    let doneStreaming = false;
-    while (!doneStreaming) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      sseBuffer += decoder.decode(value, { stream: true });
-
-      let newlineIndex = sseBuffer.indexOf('\n');
-      while (newlineIndex !== -1) {
-        const line = sseBuffer.slice(0, newlineIndex);
-        sseBuffer = sseBuffer.slice(newlineIndex + 1);
-        if (processLine(line)) {
-          doneStreaming = true;
-          break;
-        }
-        newlineIndex = sseBuffer.indexOf('\n');
+    for (let takeIndex = 1; takeIndex <= maxTakes; takeIndex += 1) {
+      if (params.signal.aborted) break;
+      const partialSvg = takeIndex > 1 ? trimToLastCompleteSvgElement(rawSvgText) : undefined;
+      if (takeIndex > 1) {
+        if (!partialSvg) break;
+        rawSvgText = partialSvg;
       }
-    }
 
-    sseBuffer += decoder.decode();
-    if (sseBuffer.trim().length > 0 && !doneStreaming) {
-      for (const tailLine of sseBuffer.split(/\r?\n/)) {
-        if (processLine(tailLine)) break;
+      const response = await fetchFn('/api/unlimited-svg', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: params.signal,
+        body: JSON.stringify({
+          preparedImageDataUrl: params.preparedImageDataUrl,
+          ...(trimmedEndpoint ? { endpoint: trimmedEndpoint } : {}),
+          ...(params.apiKey?.trim() ? { apiKey: params.apiKey.trim() } : {}),
+          imageMode: params.imageMode,
+          ...(params.model ? { model: params.model } : {}),
+          ...(params.useActiveProvider ? { useActiveProvider: true } : {}),
+          ...(partialSvg ? { partialSvg, takeIndex } : {}),
+        }),
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as {
+          error?: string;
+          detail?: string;
+        } | null;
+        throw new UnlimitedSvgHttpError(
+          response.status,
+          payload?.error ?? `Unlimited-SVG request failed (HTTP ${response.status})`,
+          payload?.detail,
+        );
+      }
+
+      if (!response.body) {
+        throw new UnlimitedSvgHttpError(503, 'Unlimited-SVG returned no event stream.');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuffer = '';
+      let doneStreaming = false;
+      const lengthBeforeTake = rawSvgText.length;
+
+      try {
+        while (!doneStreaming) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+
+          let newlineIndex = sseBuffer.indexOf('\n');
+          while (newlineIndex !== -1) {
+            const line = sseBuffer.slice(0, newlineIndex);
+            sseBuffer = sseBuffer.slice(newlineIndex + 1);
+            if (processLine(line)) {
+              doneStreaming = true;
+              break;
+            }
+            newlineIndex = sseBuffer.indexOf('\n');
+          }
+        }
+
+        sseBuffer += decoder.decode();
+        if (sseBuffer.trim().length > 0 && !doneStreaming) {
+          for (const tailLine of sseBuffer.split(/\r?\n/)) {
+            if (processLine(tailLine)) break;
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+
+      // Stop chaining if </svg> closed or the model produced no additional tokens
+      if (/<\/svg>/i.test(rawSvgText) || rawSvgText.length === lengthBeforeTake) {
+        break;
       }
     }
 
@@ -220,7 +253,6 @@ export async function streamUnlimitedSvgTrace(
       clearTimeout(pendingTimer);
       pendingTimer = null;
     }
-    reader.releaseLock();
   }
 }
 

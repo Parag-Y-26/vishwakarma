@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { buildUniversalSvgMessages, isBaiduUnlimitedSvgModel } from '@/lib/universalSvgPrompt';
 import { HttpEndpointSchema } from './validation';
 
 export const runtime = 'nodejs';
@@ -7,6 +8,7 @@ export const dynamic = 'force-dynamic';
 
 const MAX_TOKENS = 16384;
 const MAX_IMAGE_DATA_URL_LENGTH = 28_000_000;
+const MAX_PARTIAL_SVG_LENGTH = 1_200_000;
 
 const UnlimitedSvgRequestSchema = z.object({
   preparedImageDataUrl: z
@@ -17,10 +19,15 @@ const UnlimitedSvgRequestSchema = z.object({
       (value) => /^data:image\/(png|jpeg|webp);base64,/i.test(value),
       'preparedImageDataUrl must be a base64-encoded PNG, JPEG, or WebP data URL',
     ),
-  endpoint: HttpEndpointSchema,
+  endpoint: HttpEndpointSchema.optional(),
   apiKey: z.string().optional(),
   imageMode: z.enum(['diagram', 'photo']),
   model: z.string().trim().min(1).optional(),
+  /** When true (or when endpoint is omitted), uses the active dsh provider (NIM/OpenRouter/OpenAI/etc.). */
+  useActiveProvider: z.boolean().optional(),
+  /** Optional partial SVG from an earlier take to continue long-horizon vectorization until </svg>. */
+  partialSvg: z.string().max(MAX_PARTIAL_SVG_LENGTH).optional(),
+  takeIndex: z.number().int().min(1).max(6).optional(),
 });
 
 function isTunnelOfflineStatus(status: number): boolean {
@@ -50,17 +57,33 @@ export async function POST(request: Request) {
   }
 
   const body = parsed.data;
-  const baseUrl = body.endpoint.replace(/\/+$/, '');
-  const model = body.model || 'baidu/Unlimited-SVG';
+  let endpoint = body.endpoint;
+  let model = body.model || 'baidu/Unlimited-SVG';
+  let resolvedApiKey = body.apiKey?.trim();
+
+  if (body.useActiveProvider || !endpoint) {
+    const { dshRuntime } = await import('@/server/dshRuntime');
+    const active = await dshRuntime.getActiveProviderConnection();
+    // SECURITY: Never attach the saved provider API key to a caller-supplied arbitrary endpoint.
+    endpoint = active.baseUrl;
+    if (!body.model) {
+      model = active.modelId;
+    }
+    if (!resolvedApiKey && active.apiKey) {
+      resolvedApiKey = active.apiKey;
+    }
+  }
+
+  const baseUrl = endpoint.replace(/\/+$/, '');
   const temperature = body.imageMode === 'diagram' ? 0.1 : 0.6;
+  const isNativeBaidu = isBaiduUnlimitedSvgModel(model);
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'text/event-stream',
   };
-  const trimmedKey = body.apiKey?.trim();
-  if (trimmedKey) {
-    headers.Authorization = `Bearer ${trimmedKey}`;
+  if (resolvedApiKey) {
+    headers.Authorization = `Bearer ${resolvedApiKey}`;
   }
 
   const upstreamAbort = new AbortController();
@@ -73,6 +96,14 @@ export async function POST(request: Request) {
     request.signal.addEventListener('abort', handleClientAbort, { once: true });
   }
 
+  const messages = buildUniversalSvgMessages({
+    preparedImageDataUrl: body.preparedImageDataUrl,
+    imageMode: body.imageMode,
+    model,
+    partialSvg: body.partialSvg,
+    takeIndex: body.takeIndex,
+  });
+
   let upstreamRes: Response;
   try {
     upstreamRes = await fetch(`${baseUrl}/chat/completions`, {
@@ -84,21 +115,7 @@ export async function POST(request: Request) {
         stream: true,
         temperature,
         max_tokens: MAX_TOKENS,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              {
-                type: 'image_url',
-                image_url: { url: body.preparedImageDataUrl },
-              },
-              {
-                type: 'text',
-                text: '<image> SVG:',
-              },
-            ],
-          },
-        ],
+        messages,
       }),
     });
   } catch (error) {
@@ -109,7 +126,9 @@ export async function POST(request: Request) {
     const detail = error instanceof Error ? error.message.slice(0, 240) : 'Network failure';
     return NextResponse.json(
       {
-        error: 'Kaggle Unlimited-SVG tunnel is offline or unreachable.',
+        error: isNativeBaidu
+          ? 'Kaggle Unlimited-SVG tunnel is offline or unreachable.'
+          : `Vision SVG endpoint (${model}) is unreachable.`,
         detail,
       },
       { status: 503 },
@@ -126,7 +145,9 @@ export async function POST(request: Request) {
       {
         error:
           status === 503
-            ? 'Kaggle Unlimited-SVG tunnel is offline or unreachable.'
+            ? isNativeBaidu
+              ? 'Kaggle Unlimited-SVG tunnel is offline or unreachable.'
+              : `Vision SVG endpoint (${model}) is offline or unreachable.`
             : `Unlimited-SVG endpoint returned HTTP ${upstreamRes.status}`,
         ...(detail ? { detail } : {}),
       },

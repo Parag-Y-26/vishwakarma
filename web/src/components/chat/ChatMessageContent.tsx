@@ -147,8 +147,26 @@ function renderRichLine(
   });
 }
 
+function isTableRow(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.includes('|');
+}
+
+function isTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  return /^\|[\s:-]+(\|[\s:-]+)+\|$/.test(trimmed);
+}
+
+function splitTableCells(line: string): string[] {
+  return line
+    .trim()
+    .slice(1, -1)
+    .split('|')
+    .map((cell) => cell.trim());
+}
+
 /**
- * Lightweight, XSS-safe Markdown + interactive `[Node Chip]` renderer for Tethered Chat.
+ * Lightweight, XSS-safe Markdown (including tables & code blocks) + interactive `[Node Chip]` renderer.
  */
 export function ChatMessageContent({
   text,
@@ -192,100 +210,189 @@ export function ChatMessageContent({
         }
 
         const lines = segment.content.split('\n');
-        return (
-          <div key={`${messageId}-blk-${segIdx}`} className="space-y-1">
-            {lines.map((line, lineIdx) => {
-              const trimmed = line.trim();
-              if (trimmed.length === 0) {
-                return <div key={`${messageId}-sp-${segIdx}-${lineIdx}`} className="h-1" />;
-              }
+        const nodes: ReactNode[] = [];
+        let lineIdx = 0;
 
-              const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
-              if (headingMatch) {
-                const level = headingMatch[1].length;
-                return (
-                  <div
-                    key={`${messageId}-h-${segIdx}-${lineIdx}`}
-                    className={
-                      level === 1
-                        ? 'text-sm font-bold text-espresso pt-1'
-                        : 'text-[13px] font-semibold text-espresso pt-0.5'
-                    }
-                  >
-                    {renderRichLine(
-                      headingMatch[2],
-                      `${messageId}-h-${segIdx}-${lineIdx}`,
-                      snapshot,
-                      selectedSet,
-                      onHoverNode,
-                      onClickNode,
-                    )}
-                  </div>
-                );
-              }
+        while (lineIdx < lines.length) {
+          const line = lines[lineIdx]!;
+          const trimmed = line.trim();
 
-              const bulletMatch = /^[-*]\s+(.+)$/.exec(trimmed);
-              if (bulletMatch) {
-                return (
-                  <div
-                    key={`${messageId}-li-${segIdx}-${lineIdx}`}
-                    className="flex items-start gap-1.5 pl-1"
-                  >
-                    <span className="text-amberInk font-bold leading-relaxed">•</span>
-                    <span className="flex-1 min-w-0">
-                      {renderRichLine(
-                        bulletMatch[1],
-                        `${messageId}-li-${segIdx}-${lineIdx}`,
-                        snapshot,
-                        selectedSet,
-                        onHoverNode,
-                        onClickNode,
-                      )}
-                    </span>
-                  </div>
-                );
-              }
+          if (
+            isTableRow(line) &&
+            lineIdx + 1 < lines.length &&
+            isTableSeparator(lines[lineIdx + 1]!)
+          ) {
+            const headers = splitTableCells(line);
+            const rows: string[][] = [];
+            let cursor = lineIdx + 2;
+            while (cursor < lines.length && isTableRow(lines[cursor]!)) {
+              rows.push(splitTableCells(lines[cursor]!));
+              cursor += 1;
+            }
+            const tableKey = `${messageId}-tbl-${segIdx}-${lineIdx}`;
+            nodes.push(
+              <div
+                key={tableKey}
+                className="my-2 overflow-x-auto rounded-xl"
+                style={{ border: '1px solid rgba(113, 54, 0, 0.14)' }}
+              >
+                <table className="w-full border-collapse text-left text-[11.5px]">
+                  <thead>
+                    <tr style={{ background: 'rgba(244, 239, 228, 0.85)' }}>
+                      {headers.map((header, hIdx) => (
+                        <th
+                          key={`${tableKey}-h-${hIdx}`}
+                          className="px-2.5 py-1.5 font-semibold text-espresso whitespace-nowrap"
+                          style={{ borderBottom: '1px solid rgba(113, 54, 0, 0.14)' }}
+                        >
+                          {renderRichLine(
+                            header,
+                            `${tableKey}-h-${hIdx}`,
+                            snapshot,
+                            selectedSet,
+                            onHoverNode,
+                            onClickNode,
+                          )}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((row, rIdx) => (
+                      <tr
+                        key={`${tableKey}-r-${rIdx}`}
+                        style={{
+                          borderTop: rIdx > 0 ? '1px solid rgba(113, 54, 0, 0.08)' : undefined,
+                        }}
+                      >
+                        {headers.map((_, cIdx) => (
+                          <td
+                            key={`${tableKey}-r-${rIdx}-c-${cIdx}`}
+                            className="px-2.5 py-1.5 text-espresso/90 align-top"
+                          >
+                            {renderRichLine(
+                              row[cIdx] ?? '',
+                              `${tableKey}-r-${rIdx}-c-${cIdx}`,
+                              snapshot,
+                              selectedSet,
+                              onHoverNode,
+                              onClickNode,
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>,
+            );
+            lineIdx = cursor;
+            continue;
+          }
 
-              const orderedMatch = /^(\d+\.)\s+(.+)$/.exec(trimmed);
-              if (orderedMatch) {
-                return (
-                  <div
-                    key={`${messageId}-ol-${segIdx}-${lineIdx}`}
-                    className="flex items-start gap-1.5 pl-1"
-                  >
-                    <span className="text-cocoa font-mono text-[11.5px] font-semibold pt-0.5">
-                      {orderedMatch[1]}
-                    </span>
-                    <span className="flex-1 min-w-0">
-                      {renderRichLine(
-                        orderedMatch[2],
-                        `${messageId}-ol-${segIdx}-${lineIdx}`,
-                        snapshot,
-                        selectedSet,
-                        onHoverNode,
-                        onClickNode,
-                      )}
-                    </span>
-                  </div>
-                );
-              }
+          if (trimmed.length === 0) {
+            nodes.push(<div key={`${messageId}-sp-${segIdx}-${lineIdx}`} className="h-1" />);
+            lineIdx += 1;
+            continue;
+          }
 
-              return (
-                <p
-                  key={`${messageId}-p-${segIdx}-${lineIdx}`}
-                  className="whitespace-pre-wrap"
-                >
+          const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+          if (headingMatch) {
+            const level = headingMatch[1].length;
+            nodes.push(
+              <div
+                key={`${messageId}-h-${segIdx}-${lineIdx}`}
+                className={
+                  level === 1
+                    ? 'text-sm font-bold text-espresso pt-1'
+                    : 'text-[13px] font-semibold text-espresso pt-0.5'
+                }
+              >
+                {renderRichLine(
+                  headingMatch[2],
+                  `${messageId}-h-${segIdx}-${lineIdx}`,
+                  snapshot,
+                  selectedSet,
+                  onHoverNode,
+                  onClickNode,
+                )}
+              </div>,
+            );
+            lineIdx += 1;
+            continue;
+          }
+
+          const bulletMatch = /^[-*]\s+(.+)$/.exec(trimmed);
+          if (bulletMatch) {
+            nodes.push(
+              <div
+                key={`${messageId}-li-${segIdx}-${lineIdx}`}
+                className="flex items-start gap-1.5 pl-1"
+              >
+                <span className="text-amberInk font-bold leading-relaxed">•</span>
+                <span className="flex-1 min-w-0">
                   {renderRichLine(
-                    line,
-                    `${messageId}-p-${segIdx}-${lineIdx}`,
+                    bulletMatch[1],
+                    `${messageId}-li-${segIdx}-${lineIdx}`,
                     snapshot,
                     selectedSet,
                     onHoverNode,
                     onClickNode,
                   )}
-                </p>
-              );
-            })}
+                </span>
+              </div>,
+            );
+            lineIdx += 1;
+            continue;
+          }
+
+          const orderedMatch = /^(\d+\.)\s+(.+)$/.exec(trimmed);
+          if (orderedMatch) {
+            nodes.push(
+              <div
+                key={`${messageId}-ol-${segIdx}-${lineIdx}`}
+                className="flex items-start gap-1.5 pl-1"
+              >
+                <span className="text-cocoa font-mono text-[11.5px] font-semibold pt-0.5">
+                  {orderedMatch[1]}
+                </span>
+                <span className="flex-1 min-w-0">
+                  {renderRichLine(
+                    orderedMatch[2],
+                    `${messageId}-ol-${segIdx}-${lineIdx}`,
+                    snapshot,
+                    selectedSet,
+                    onHoverNode,
+                    onClickNode,
+                  )}
+                </span>
+              </div>,
+            );
+            lineIdx += 1;
+            continue;
+          }
+
+          nodes.push(
+            <p
+              key={`${messageId}-p-${segIdx}-${lineIdx}`}
+              className="whitespace-pre-wrap"
+            >
+              {renderRichLine(
+                line,
+                `${messageId}-p-${segIdx}-${lineIdx}`,
+                snapshot,
+                selectedSet,
+                onHoverNode,
+                onClickNode,
+              )}
+            </p>,
+          );
+          lineIdx += 1;
+        }
+
+        return (
+          <div key={`${messageId}-blk-${segIdx}`} className="space-y-1">
+            {nodes}
           </div>
         );
       })}

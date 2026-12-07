@@ -71,6 +71,33 @@ export const DshEventSchema = z.discriminatedUnion('type', [
     finishReason: z.string().nullable(),
   }),
   z.object({
+    type: z.literal('user_question'),
+    requestId: z.string(),
+    sessionId: z.string(),
+    questions: z.array(
+      z.object({
+        id: z.string(),
+        header: z.string().optional(),
+        question: z.string(),
+        options: z
+          .array(
+            z.object({
+              label: z.string(),
+              description: z.string().optional(),
+            }),
+          )
+          .optional(),
+        multiSelect: z.boolean().optional(),
+      }),
+    ),
+    timestamp: z.number().optional(),
+  }),
+  z.object({
+    type: z.literal('user_question_cancelled'),
+    requestId: z.string(),
+    timestamp: z.number().optional(),
+  }),
+  z.object({
     type: z.literal('run_error'),
     error: z.string(),
   }),

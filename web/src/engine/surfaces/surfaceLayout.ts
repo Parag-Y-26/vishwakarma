@@ -20,6 +20,13 @@ export interface SurfaceLayoutInputs {
   whiteboardScene: WhiteboardSceneResult | null;
 }
 
+const SIM_CARD_W = 216;
+const SIM_CARD_H = 114;
+const SIM_GAP_X = 92;
+const SIM_GAP_Y = 64;
+const SIM_PAD_X = 28;
+const SIM_TOP_Y = 74;
+
 function buildLayoutWithBoxes(
   bounds: { x?: number; y?: number; width: number; height: number },
   entries: PositionedNode[],
@@ -58,15 +65,14 @@ export function computeSurfaceFitLayout(input: SurfaceLayoutInputs): SceneLayout
       const rows = Math.max(1, Math.ceil(input.simEvaluated.length / 3));
       const entries: PositionedNode[] = input.simEvaluated.map((item, idx) => ({
         id: item.nodeId,
-        x: 28 + (idx % cols) * (216 + 24),
-        y: 74 + Math.floor(idx / cols) * (114 + 24),
-        width: 216,
-        height: 114,
+        x: SIM_PAD_X + (idx % cols) * (SIM_CARD_W + SIM_GAP_X),
+        y: SIM_TOP_Y + Math.floor(idx / cols) * (SIM_CARD_H + SIM_GAP_Y),
+        width: SIM_CARD_W,
+        height: SIM_CARD_H,
       }));
-      return buildLayoutWithBoxes(
-        { width: Math.max(520, cols * 240 + 32), height: Math.max(280, rows * 138 + 90) },
-        entries,
-      );
+      const width = Math.max(520, SIM_PAD_X * 2 + cols * (SIM_CARD_W + SIM_GAP_X) - SIM_GAP_X);
+      const height = Math.max(280, SIM_TOP_Y + rows * (SIM_CARD_H + SIM_GAP_Y) - SIM_GAP_Y + 36);
+      return buildLayoutWithBoxes({ width, height }, entries);
     }
 
     case 'editorial': {

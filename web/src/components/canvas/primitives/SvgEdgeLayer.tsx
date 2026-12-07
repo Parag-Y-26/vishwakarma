@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useMemo } from 'react';
+import { useMemo } from 'react';
 import { motion } from 'motion/react';
 import { measureEdgePill, measureTextBlock } from '@/engine/pretextMeasurer';
 import type { PositionedGroup, RoutedEdge } from '@/types/scene';
@@ -31,6 +31,9 @@ const GROUP_PILL_FONT = '600 11px Inter, system-ui, -apple-system, sans-serif';
 
 const INTER_FONT_STACK = 'Inter, system-ui, -apple-system, sans-serif';
 const MONO_FONT_STACK = 'JetBrains Mono, ui-monospace, monospace';
+
+const NORMAL_MARKER_ID = 'vk-arrow-normal';
+const ACCENT_MARKER_ID = 'vk-arrow-accent';
 
 function isFinitePoint(x: number, y: number): boolean {
   return Number.isFinite(x) && Number.isFinite(y);
@@ -83,10 +86,6 @@ export function SvgEdgeLayer({
   selectedNodeIds,
   hoveredNodeId = null,
 }: SvgEdgeLayerProps) {
-  const rawId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const normalMarkerId = `vk-arrow-normal-${rawId}`;
-  const accentMarkerId = `vk-arrow-accent-${rawId}`;
-
   const selectedSet = useMemo(() => new Set(selectedNodeIds ?? []), [selectedNodeIds]);
 
   const groupList = useMemo(() => {
@@ -112,7 +111,7 @@ export function SvgEdgeLayer({
     <g data-layer="edges" pointerEvents="none" style={{ userSelect: 'none' }}>
       <defs>
         <marker
-          id={normalMarkerId}
+          id={NORMAL_MARKER_ID}
           viewBox="0 0 10 10"
           refX={8.5}
           refY={5}
@@ -123,7 +122,7 @@ export function SvgEdgeLayer({
           <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="#713600" />
         </marker>
         <marker
-          id={accentMarkerId}
+          id={ACCENT_MARKER_ID}
           viewBox="0 0 10 10"
           refX={8.5}
           refY={5}
@@ -220,7 +219,7 @@ export function SvgEdgeLayer({
               strokeLinejoin="round"
               strokeOpacity={highlighted ? 1 : 0.85}
               strokeDasharray={edge.dashed ? '6 4' : undefined}
-              markerEnd={`url(#${highlighted ? accentMarkerId : normalMarkerId})`}
+              markerEnd={`url(#${highlighted ? ACCENT_MARKER_ID : NORMAL_MARKER_ID})`}
             />
           );
         })}

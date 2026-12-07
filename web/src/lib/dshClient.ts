@@ -276,3 +276,21 @@ export async function* streamDshPrompt(
   if (!response.body) throw new Error('dsh prompt returned no event stream');
   yield* parseEventStream(response.body);
 }
+
+/** Submit the user's answer (or cancellation) to a pending dsh `tool-ask-user` question. */
+export async function answerDshQuestion(input: {
+  requestId: string;
+  answers?: Array<{ id: string; selected: string[]; custom?: string }>;
+  cancelled?: boolean;
+}): Promise<{ ok: true; requestId: string }> {
+  const response = await fetch(`${DSH_API_BASE}/question`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 300);
+    throw new Error(`dsh question reply failed (${response.status}): ${detail}`);
+  }
+  return (await response.json()) as { ok: true; requestId: string };
+}

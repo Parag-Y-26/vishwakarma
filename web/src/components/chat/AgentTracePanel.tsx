@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import {
   AlertCircle,
-  Brain,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -119,7 +118,8 @@ function ToolTraceRow({ item }: { item: ToolTraceItem }) {
 
 /**
  * Codex/Claude-style inline DeepSeek Harness execution trace:
- * collapsible reasoning block, tool call cards, subagent badges, and token usage.
+ * tool call cards and subagent badges first, followed by a minimal borderless
+ * expandable thinking/reasoning disclosure below.
  */
 export function AgentTracePanel({
   reasoning,
@@ -137,44 +137,6 @@ export function AgentTracePanel({
 
   return (
     <div className="space-y-1.5 mb-2">
-      {hasReasoning && (
-        <div
-          className="rounded-xl overflow-hidden text-[11px]"
-          style={{
-            background: 'rgba(253, 251, 212, 0.55)',
-            border: '1px solid rgba(113, 54, 0, 0.14)',
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setThinkingOpen((prev) => !prev)}
-            className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left"
-          >
-            <div className="flex items-center gap-1.5 text-cocoa font-medium">
-              {isStreaming ? (
-                <Loader2 className="w-3 h-3 animate-spin text-amberInk" />
-              ) : (
-                <Brain className="w-3 h-3 text-amberInk" />
-              )}
-              <span>{isStreaming ? 'Thinking…' : 'Reasoning trace'}</span>
-            </div>
-            {thinkingOpen ? (
-              <ChevronDown className="w-3 h-3 text-cocoa" />
-            ) : (
-              <ChevronRight className="w-3 h-3 text-cocoa" />
-            )}
-          </button>
-          {thinkingOpen && (
-            <div
-              className="px-2.5 pb-2 pt-1.5 text-[11px] text-cocoa whitespace-pre-wrap leading-relaxed max-h-48 overflow-y-auto"
-              style={{ borderTop: '1px solid rgba(113, 54, 0, 0.1)' }}
-            >
-              {reasoning}
-            </div>
-          )}
-        </div>
-      )}
-
       {hasTools && (
         <div className="space-y-1">
           {tools.map((item) => (
@@ -204,6 +166,33 @@ export function AgentTracePanel({
               {sub.summary && <span className="opacity-75">· {sub.summary}</span>}
             </span>
           ))}
+        </div>
+      )}
+
+      {hasReasoning && (
+        <div className="pt-0.5">
+          <button
+            type="button"
+            onClick={() => setThinkingOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1 text-[11.5px] font-medium text-cocoa/85 hover:text-espresso transition-colors"
+            aria-expanded={thinkingOpen}
+          >
+            {isStreaming && <Loader2 className="w-3 h-3 animate-spin text-amberInk" />}
+            <span>{isStreaming ? 'Thinking' : 'Thought process'}</span>
+            <ChevronDown
+              className={[
+                'w-3.5 h-3.5 transition-transform',
+                thinkingOpen ? 'rotate-180' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            />
+          </button>
+          {thinkingOpen && (
+            <div className="mt-1 pl-2.5 border-l-2 border-[#713600]/20 text-[11.5px] text-cocoa/90 whitespace-pre-wrap leading-relaxed max-h-48 overflow-y-auto">
+              {reasoning}
+            </div>
+          )}
         </div>
       )}
 

@@ -1,17 +1,30 @@
 'use client';
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { ImagePlus, Send, Square, X } from 'lucide-react';
+import { AlertTriangle, ImagePlus, LayoutGrid, Send, Sparkles, Square, X } from 'lucide-react';
 import {
   SlashCommandMenu,
   filterSlashCommands,
+  type InternalSlashCommandOption,
   type SlashCommandOption,
 } from './SlashCommandMenu';
+import {
+  SURFACE_CHOICES,
+  assessSurfaceSuitability,
+} from '@/lib/surfaceSuitability';
+import type { SurfaceType } from '@/types/scene';
 
 export interface ChatComposerHandle {
   focus: () => void;
   setDraft: (text: string) => void;
   consumeDraft: () => string;
+}
+
+interface PendingMismatchConfirmation {
+  prompt: string;
+  requested: SurfaceType;
+  recommended: SurfaceType;
+  reason: string;
 }
 
 interface ChatComposerProps {
@@ -33,9 +46,11 @@ interface ChatComposerProps {
   onSubmit: (trimmedText: string) => void;
 }
 
+const VALID_SURFACES = new Set<string>(SURFACE_CHOICES.map((c) => c.id));
+
 /**
- * Isolated chat composer owning its own draft `input` state so keystrokes never
- * re-render the parent message history or canvas stage.
+ * Isolated chat composer owning its own draft `input` state, `/graph` surface picker,
+ * and AI suitability confirmation popup when a requested surface does not fit the prompt.
  */
 export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
   function ChatComposer(
@@ -62,6 +77,9 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
     const [input, setInput] = useState('');
     const [slashDismissed, setSlashDismissed] = useState(false);
     const [activeSlashIdx, setActiveSlashIdx] = useState(0);
+    const [graphPickerOpen, setGraphPickerOpen] = useState(false);
+    const [requestedSurface, setRequestedSurface] = useState<SurfaceType | null>(null);
+    const [mismatchPopup, setMismatchPopup] = useState<PendingMismatchConfirmation | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -82,6 +100,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
 
     const slashMatches =
       !slashDismissed &&
+      !graphPickerOpen &&
       !isSending &&
       !isTracing &&
       input.startsWith('/') &&
@@ -94,23 +113,212 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
       setActiveSlashIdx(0);
     }, [input]);
 
+    const dispatchWithSurface = (prompt: string, surface: SurfaceType | null) => {
+      setInput('');
+      setSlashDismissed(false);
+      setGraphPickerOpen(false);
+      setMismatchPopup(null);
+      setRequestedSurface(null);
+
+      if (!surface) {
+        onSubmit(prompt);
+        return;
+      }
+      onSubmit(
+        `[User requested surface: ${surface}] Render this using update_canvas with action="switch_surface" and surface="${surface}": ${prompt}`,
+      );
+    };
+
     const handleTriggerSubmit = () => {
       if (isSending || isTracing) return;
       const trimmed = input.trim();
       if (!trimmed && !pendingImage) return;
-      setInput('');
-      setSlashDismissed(false);
-      onSubmit(trimmed);
+
+      // Support inline `/graph` or `/graph <surface> <prompt>`
+      if (!pendingImage && trimmed.toLowerCase().startsWith('/graph')) {
+        const parts = trimmed.split(/\s+/);
+        if (parts.length === 1) {
+          setInput('');
+          setGraphPickerOpen(true);
+          return;
+        }
+        const maybeSurface = parts[1]?.toLowerCase() ?? '';
+        if (VALID_SURFACES.has(maybeSurface)) {
+          const surface = maybeSurface as SurfaceType;
+          const rest = parts.slice(2).join(' ').trim();
+          if (!rest) {
+            setRequestedSurface(surface);
+            setInput('');
+            setGraphPickerOpen(false);
+            textareaRef.current?.focus();
+            return;
+          }
+          const check = assessSurfaceSuitability(surface, rest);
+          if (!check.suitable) {
+            setMismatchPopup({
+              prompt: rest,
+              requested: surface,
+              recommended: check.recommended,
+              reason: check.reason,
+            });
+            return;
+          }
+          dispatchWithSurface(rest, surface);
+          return;
+        }
+      }
+
+      if (requestedSurface && trimmed.length > 0 && !pendingImage) {
+        const check = assessSurfaceSuitability(requestedSurface, trimmed);
+        if (!check.suitable) {
+          setMismatchPopup({
+            prompt: trimmed,
+            requested: requestedSurface,
+            recommended: check.recommended,
+            reason: check.reason,
+          });
+          return;
+        }
+        dispatchWithSurface(trimmed, requestedSurface);
+        return;
+      }
+
+      dispatchWithSurface(trimmed, null);
     };
 
-    const handleSelectSlash = (option: SlashCommandOption) => {
+    const handleSelectSlash = (option: InternalSlashCommandOption) => {
       setInput('');
       setSlashDismissed(false);
-      onSlashCommand(option);
+      if (option.id === 'graph') {
+        setGraphPickerOpen(true);
+        textareaRef.current?.focus();
+        return;
+      }
+      onSlashCommand(option as SlashCommandOption);
     };
 
     return (
       <div className="p-3.5 pt-2 space-y-2">
+        {/* Inline Chat Confirmation Popup when requested /graph type doesn't suit the prompt */}
+        {mismatchPopup && (
+          <div
+            role="alertdialog"
+            aria-label="Graph type suitability warning"
+            className="rounded-2xl p-3 shadow-md space-y-2"
+            style={{
+              background: '#FDFBD4',
+              border: '1.5px solid var(--amber)',
+            }}
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amberInk shrink-0 mt-0.5" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="text-xs font-semibold text-espresso">
+                  <span className="font-mono">{mismatchPopup.requested}</span> doesn&apos;t best suit this request
+                </div>
+                <p className="text-[11.5px] text-cocoa leading-relaxed">
+                  {mismatchPopup.reason} Recommended:{' '}
+                  <span className="font-mono font-semibold text-espresso">
+                    {mismatchPopup.recommended}
+                  </span>
+                  . Do you still want to use{' '}
+                  <span className="font-mono font-semibold text-espresso">
+                    {mismatchPopup.requested}
+                  </span>
+                  ?
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMismatchPopup(null)}
+                className="text-cocoa hover:text-espresso shrink-0"
+                aria-label="Dismiss graph type warning"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 pl-6">
+              <button
+                type="button"
+                onClick={() => dispatchWithSurface(mismatchPopup.prompt, null)}
+                className="px-3 py-1 text-[11px] font-semibold m3-pill inline-flex items-center gap-1 hover:opacity-90"
+                style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Auto-pick ({mismatchPopup.recommended})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  dispatchWithSurface(mismatchPopup.prompt, mismatchPopup.requested)
+                }
+                className="px-3 py-1 text-[11px] font-medium m3-pill hover:opacity-85"
+                style={{
+                  background: '#FFFFFF',
+                  color: 'var(--espresso)',
+                  border: '1px solid rgba(113, 54, 0, 0.22)',
+                }}
+              >
+                Still use {mismatchPopup.requested}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Inline /graph Surface Type Picker */}
+        {graphPickerOpen && (
+          <div
+            role="dialog"
+            aria-label="Choose graph type"
+            className="rounded-2xl p-2.5 shadow-md space-y-2"
+            style={{
+              background: '#FFFFFF',
+              border: '1px solid rgba(113, 54, 0, 0.18)',
+            }}
+          >
+            <div className="flex items-center justify-between px-1">
+              <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-cocoa">
+                <LayoutGrid className="w-3 h-3 text-amberInk" />
+                <span>Select Graph Type (/graph)</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setGraphPickerOpen(false)}
+                className="text-cocoa hover:text-espresso"
+                aria-label="Close graph type picker"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {SURFACE_CHOICES.map((choice) => (
+                <button
+                  key={choice.id}
+                  type="button"
+                  onClick={() => {
+                    setRequestedSurface(choice.id);
+                    setGraphPickerOpen(false);
+                    setMismatchPopup(null);
+                    textareaRef.current?.focus();
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl text-left transition-colors hover:bg-[#F4EFE4]"
+                  style={{
+                    background:
+                      requestedSurface === choice.id ? 'var(--amber-soft)' : 'rgba(244, 239, 228, 0.5)',
+                    border:
+                      requestedSurface === choice.id
+                        ? '1px solid var(--amber)'
+                        : '1px solid rgba(113, 54, 0, 0.1)',
+                  }}
+                >
+                  <div className="text-xs font-semibold text-espresso">{choice.label}</div>
+                  <div className="text-[10px] text-cocoa truncate">{choice.hint}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {showSlashMenu && (
           <SlashCommandMenu
             matches={slashMatches}
@@ -119,8 +327,34 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
           />
         )}
 
-        {(pendingImage || selectedLayerId || focusedNode || pendingManualEditsCount > 0) && (
+        {(requestedSurface ||
+          pendingImage ||
+          selectedLayerId ||
+          focusedNode ||
+          pendingManualEditsCount > 0) && (
           <div className="flex flex-wrap items-center gap-1.5">
+            {requestedSurface && (
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium m3-pill"
+                style={{
+                  background: 'var(--espresso)',
+                  color: 'var(--cream)',
+                }}
+              >
+                <LayoutGrid className="w-3 h-3" />
+                <span>/graph {requestedSurface}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRequestedSurface(null);
+                    setMismatchPopup(null);
+                  }}
+                  aria-label="Clear requested graph type"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
             {pendingManualEditsCount > 0 && (
               <span
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium m3-pill"
@@ -237,8 +471,21 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
             onChange={(e) => {
               setInput(e.target.value);
               setSlashDismissed(false);
+              setMismatchPopup(null);
             }}
             onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                if (mismatchPopup) {
+                  e.preventDefault();
+                  setMismatchPopup(null);
+                  return;
+                }
+                if (graphPickerOpen) {
+                  e.preventDefault();
+                  setGraphPickerOpen(false);
+                  return;
+                }
+              }
               if (showSlashMenu) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
@@ -267,14 +514,18 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
                 handleTriggerSubmit();
               }
             }}
-            placeholder={placeholder}
+            placeholder={
+              requestedSurface
+                ? `Describe what to build on "${requestedSurface}"...`
+                : placeholder
+            }
             className="flex-1 bg-transparent text-sm outline-none text-espresso resize-none max-h-32 py-1 leading-snug"
           />
 
           {isSending ? (
             <button
               type="button"
-              onClick={onCancelLive}
+              onClick={handleCancelLive}
               className="w-8 h-8 m3-pill flex items-center justify-center shrink-0 transition-transform active:scale-95"
               style={{ background: '#C05800', color: 'var(--cream)' }}
               title="Stop live dsh turn"

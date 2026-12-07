@@ -4,6 +4,7 @@ import {
   FileCode2,
   GitFork,
   Layers,
+  LayoutGrid,
   RotateCcw,
   Search,
   Wand2,
@@ -16,7 +17,20 @@ export interface SlashCommandOption {
   description: string;
 }
 
-export const SLASH_COMMANDS: SlashCommandOption[] = [
+export interface InternalSlashCommandOption {
+  id: SlashCommandOption['id'] | 'graph';
+  command: string;
+  label: string;
+  description: string;
+}
+
+export const SLASH_COMMANDS: InternalSlashCommandOption[] = [
+  {
+    id: 'graph',
+    command: '/graph',
+    label: 'Select Graph Type',
+    description: 'Request a specific visual surface (graph, simulation, stepper, decision…)',
+  },
   {
     id: 'blueprint',
     command: '/blueprint',
@@ -55,7 +69,7 @@ export const SLASH_COMMANDS: SlashCommandOption[] = [
   },
 ];
 
-export function filterSlashCommands(query: string): SlashCommandOption[] {
+export function filterSlashCommands(query: string): InternalSlashCommandOption[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized.startsWith('/')) return [];
   return SLASH_COMMANDS.filter(
@@ -65,8 +79,10 @@ export function filterSlashCommands(query: string): SlashCommandOption[] {
   );
 }
 
-function CommandIcon({ id }: { id: SlashCommandOption['id'] }) {
+function CommandIcon({ id }: { id: InternalSlashCommandOption['id'] }) {
   switch (id) {
+    case 'graph':
+      return <LayoutGrid className="w-3.5 h-3.5 text-amberInk shrink-0" />;
     case 'blueprint':
       return <FileCode2 className="w-3.5 h-3.5 text-amberInk shrink-0" />;
     case 'research':
@@ -83,9 +99,9 @@ function CommandIcon({ id }: { id: SlashCommandOption['id'] }) {
 }
 
 interface SlashCommandMenuProps {
-  matches: SlashCommandOption[];
+  matches: InternalSlashCommandOption[];
   activeIndex: number;
-  onSelect: (option: SlashCommandOption) => void;
+  onSelect: (option: InternalSlashCommandOption) => void;
 }
 
 export function SlashCommandMenu({

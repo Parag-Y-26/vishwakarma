@@ -25,6 +25,7 @@ import {
   type ToolTraceItem,
 } from './chat/AgentTracePanel';
 import { ChatComposer, type ChatComposerHandle } from './chat/ChatComposer';
+import { UserQuestionCard, type AgentQuestionItem } from './chat/UserQuestionCard';
 import { ChatMessageContent } from './chat/ChatMessageContent';
 import { NodeChip } from './chat/NodeChip';
 import { SLASH_COMMANDS, type SlashCommandOption } from './chat/SlashCommandMenu';
@@ -193,6 +194,10 @@ export function WorkspaceShell() {
   const [traceError, setTraceError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  const [pendingQuestion, setPendingQuestion] = useState<{
+    requestId: string;
+    questions: AgentQuestionItem[];
+  } | null>(null);
   const [forkingTurn, setForkingTurn] = useState<number | null>(null);
   const [branches, setBranches] = useState<SessionBranch[]>([]);
   const [activeBranchId, setActiveBranchId] = useState<string | null>(null);
@@ -380,11 +385,14 @@ export function WorkspaceShell() {
         `Streaming live SVG from baidu/Unlimited-SVG (${providerConfig.unlimitedSvg.imageMode} mode)…`,
       );
 
+      const trimmedEndpoint = providerConfig.unlimitedSvg.endpoint.trim();
       const finalResult = await streamUnlimitedSvgTrace({
         preparedImageDataUrl,
-        endpoint: providerConfig.unlimitedSvg.endpoint,
+        ...(trimmedEndpoint ? { endpoint: trimmedEndpoint } : { useActiveProvider: true }),
         apiKey: providerConfig.unlimitedSvg.apiKey,
         imageMode: providerConfig.unlimitedSvg.imageMode,
+        autoContinue: true,
+        maxTakes: 4,
         signal: controller.signal,
         onProgress: (snap) => {
           if (controller.signal.aborted) return;
@@ -661,8 +669,20 @@ export function WorkspaceShell() {
       for await (const event of streamDshPrompt({ prompt: effectivePrompt, sessionId }, controller.signal)) {
         if (controller.signal.aborted) break;
         if (event.type === 'run_complete') {
+          setPendingQuestion(null);
           finalResponse = event.finalResponse;
           finishReason = event.finishReason;
+          continue;
+        }
+        if (event.type === 'user_question') {
+          setPendingQuestion({
+            requestId: event.requestId,
+            questions: event.questions,
+          });
+          continue;
+        }
+        if (event.type === 'user_question_cancelled') {
+          setPendingQuestion((prev) => (prev?.requestId === event.requestId ? null : prev));
           continue;
         }
         if (event.type === 'run_error') throw new Error(event.error);
@@ -1616,6 +1636,16 @@ export function WorkspaceShell() {
               </div>
             )}
           </div>
+
+          {pendingQuestion && (
+            <div className="mb-2">
+              <UserQuestionCard
+                requestId={pendingQuestion.requestId}
+                questions={pendingQuestion.questions}
+                onResolved={() => setPendingQuestion(null)}
+              />
+            </div>
+          )}
 
           <ChatComposer
             ref={composerRef}

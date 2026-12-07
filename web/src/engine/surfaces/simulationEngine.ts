@@ -88,6 +88,12 @@ export function buildSimulationSpec(snapshot: SceneSnapshot): SimulationModelSpe
     );
   }
 
+  const varIds = new Set(variables.map((v) => v.id));
+  const hasDefaultInfraVars =
+    varIds.has('rps') && varIds.has('cache_hit') && varIds.has('replicas');
+  const primaryVar = variables[0]!;
+  const secondaryVar = variables[1];
+
   const formulasRecord = asRecord(config?.formulas);
   const capacitiesRecord = asRecord(config?.capacities);
   const sceneNodes = orderedNodes(snapshot);
@@ -102,26 +108,40 @@ export function buildSimulationSpec(snapshot: SceneSnapshot): SimulationModelSpe
         ? node.meta.capacity
         : NaN);
 
-    let defaultFormula = 'rps / replicas';
-    let defaultCapacity = 800;
+    let defaultFormula = primaryVar.id;
+    let defaultCapacity = Math.max(1, primaryVar.max);
 
-    const kindLower = node.kind.toLowerCase();
-    const idLower = node.id.toLowerCase();
-    if (kindLower === 'gateway' || idLower.includes('gateway')) {
-      defaultFormula = 'rps * 1.05';
-      defaultCapacity = 4200;
-    } else if (kindLower === 'cache' || idLower.includes('cache') || idLower.includes('redis')) {
-      defaultFormula = 'rps * cache_hit';
-      defaultCapacity = 3500;
-    } else if (kindLower === 'database' || kindLower === 'db' || idLower.includes('db')) {
-      defaultFormula = 'rps * (1 - cache_hit) * 1.4';
-      defaultCapacity = 900;
-    } else if (kindLower === 'worker' || kindLower === 'queue') {
-      defaultFormula = '(rps * 0.45) / replicas';
-      defaultCapacity = 500;
-    } else if (index === 0) {
-      defaultFormula = 'rps';
-      defaultCapacity = 3600;
+    if (hasDefaultInfraVars) {
+      defaultFormula = 'rps / replicas';
+      defaultCapacity = 800;
+
+      const kindLower = node.kind.toLowerCase();
+      const idLower = node.id.toLowerCase();
+      if (kindLower === 'gateway' || idLower.includes('gateway')) {
+        defaultFormula = 'rps * 1.05';
+        defaultCapacity = 4200;
+      } else if (kindLower === 'cache' || idLower.includes('cache') || idLower.includes('redis')) {
+        defaultFormula = 'rps * cache_hit';
+        defaultCapacity = 3500;
+      } else if (kindLower === 'database' || kindLower === 'db' || idLower.includes('db')) {
+        defaultFormula = 'rps * (1 - cache_hit) * 1.4';
+        defaultCapacity = 900;
+      } else if (kindLower === 'worker' || kindLower === 'queue') {
+        defaultFormula = '(rps * 0.45) / replicas';
+        defaultCapacity = 500;
+      } else if (index === 0) {
+        defaultFormula = 'rps';
+        defaultCapacity = 3600;
+      }
+    } else if (secondaryVar && index > 0) {
+      defaultFormula =
+        index === 1
+          ? secondaryVar.id
+          : `(${primaryVar.id} + ${secondaryVar.id}) / 2`;
+      defaultCapacity =
+        index === 1
+          ? Math.max(1, secondaryVar.max)
+          : Math.max(1, (primaryVar.max + secondaryVar.max) / 2);
     }
 
     return {

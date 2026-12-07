@@ -14,6 +14,7 @@ import {
   type AnnotationStyle,
   type CanvasUpdate,
   type MeasuredText,
+  type NodeVisual,
   type SceneAnnotation,
   type SceneEdge,
   type SceneGroup,
@@ -108,6 +109,7 @@ export interface SceneStoreActions {
   clearManualEdits: () => void;
   renameNode: (nodeId: string, nextLabel: string) => ApplyCanvasUpdateResult;
   deleteNode: (nodeId: string) => ApplyCanvasUpdateResult;
+  setNodeVisuals: (updates: Record<string, NodeVisual | undefined>) => void;
   resetScene: (surface?: SurfaceType) => void;
 }
 
@@ -253,6 +255,9 @@ function applyNodeChanges(
   }
   if (changes.status !== undefined) {
     existing.status = changes.status;
+  }
+  if (changes.visual !== undefined) {
+    existing.visual = cloneValue(changes.visual);
   }
   if (changes.meta !== undefined) {
     existing.meta = cloneValue(changes.meta);
@@ -939,6 +944,35 @@ export function createSceneStore(initialSurface: SurfaceType = 'graph') {
         });
       }
       return result;
+    },
+
+    setNodeVisuals: (updates) => {
+      set((state) => {
+        let changed = false;
+        const nextNodes = { ...state.snapshot.nodes };
+        for (const [nodeId, visual] of Object.entries(updates)) {
+          const existing = nextNodes[nodeId];
+          if (!existing) continue;
+          const prev = existing.visual;
+          if (JSON.stringify(prev) === JSON.stringify(visual)) continue;
+          changed = true;
+          if (visual) {
+            nextNodes[nodeId] = { ...existing, visual };
+          } else {
+            const copy = { ...existing };
+            delete copy.visual;
+            nextNodes[nodeId] = copy;
+          }
+        }
+        if (!changed) return state;
+        return {
+          snapshot: {
+            ...state.snapshot,
+            nodes: nextNodes,
+            measured: {},
+          },
+        };
+      });
     },
 
     resetScene: (surface = 'graph') => {
