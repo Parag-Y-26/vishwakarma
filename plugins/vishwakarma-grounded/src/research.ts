@@ -92,50 +92,62 @@ export async function gatherResearchToDecision(params: {
       canSearch = false;
     }
 
-    if (canSearch) {
-      const searchPromises = input.options.slice(0, 6).map(async (option) => {
+    const searchTask = canSearch
+      ? Promise.all(
+          input.options.slice(0, 6).map(async (option) => {
+            try {
+              const res = await web.search(
+                {
+                  query: `${input.topic} ${option} comparison tradeoffs`,
+                  maxResults: 4,
+                  ...(input.llmProvider ? { llmProvider: input.llmProvider } : {}),
+                },
+                signal,
+              );
+              return { option, res };
+            } catch (err) {
+              warnings.push(`web.search("${option}"): ${err instanceof Error ? err.message : 'failed'}`);
+              return null;
+            }
+          }),
+        )
+      : Promise.resolve([]).then((empty) => {
+          warnings.push('No authenticated web search provider ready for the active LLM route.');
+          return empty;
+        });
+
+    const fetchTask = Promise.all(
+      (input.urls ?? []).slice(0, 6).map(async (url) => {
         try {
-          const res = await web.search(
-            {
-              query: `${input.topic} ${option} comparison tradeoffs`,
-              maxResults: 4,
-              ...(input.llmProvider ? { llmProvider: input.llmProvider } : {}),
-            },
-            signal,
-          );
-          return { option, res };
+          const fetched = await web.fetch({ url }, signal);
+          const excerpt = fetched.body.kind === 'html'
+            ? stripHtmlSummary(fetched.body.content)
+            : fetched.body.content.slice(0, 1200);
+          return { url: fetched.url, excerpt };
         } catch (err) {
-          warnings.push(`web.search("${option}"): ${err instanceof Error ? err.message : 'failed'}`);
+          warnings.push(`web.fetch("${url}"): ${err instanceof Error ? err.message : 'failed'}`);
           return null;
         }
-      });
+      }),
+    );
 
-      const settled = await Promise.all(searchPromises);
-      for (const item of settled) {
-        if (!item) continue;
-        const texts: string[] = [];
-        if (item.res.content) texts.push(item.res.content);
-        for (const src of item.res.sources) {
-          retrievedSources.push(src);
-          texts.push([src.title ?? '', src.snippet ?? '', src.summary ?? ''].join(' '));
-        }
-        optionCorpus.set(item.option, texts.join(' '));
+    const [settledSearches, settledFetches] = await Promise.all([searchTask, fetchTask]);
+
+    for (const item of settledSearches) {
+      if (!item) continue;
+      const texts: string[] = [];
+      if (item.res.content) texts.push(item.res.content);
+      for (const src of item.res.sources) {
+        retrievedSources.push(src);
+        texts.push([src.title ?? '', src.snippet ?? '', src.summary ?? ''].join(' '));
       }
-    } else {
-      warnings.push('No authenticated web search provider ready for the active LLM route.');
+      optionCorpus.set(item.option, texts.join(' '));
     }
 
-    for (const url of (input.urls ?? []).slice(0, 6)) {
-      try {
-        const fetched = await web.fetch({ url }, signal);
-        const excerpt = fetched.body.kind === 'html'
-          ? stripHtmlSummary(fetched.body.content)
-          : fetched.body.content.slice(0, 1200);
-        fetchedSnippets.push({ url: fetched.url, excerpt });
-        retrievedSources.push({ url: fetched.url, snippet: excerpt.slice(0, 180) });
-      } catch (err) {
-        warnings.push(`web.fetch("${url}"): ${err instanceof Error ? err.message : 'failed'}`);
-      }
+    for (const fetched of settledFetches) {
+      if (!fetched) continue;
+      fetchedSnippets.push(fetched);
+      retrievedSources.push({ url: fetched.url, snippet: fetched.excerpt.slice(0, 180) });
     }
   } else {
     warnings.push('ctx.web is not mounted in this composition.');
@@ -154,16 +166,14 @@ export async function gatherResearchToDecision(params: {
     mcpContextText,
   ].join(' ');
 
-  const scoredOptions = input.options.slice(0, 6).map((label, idx) => {
+  const scoredOptions = input.options.slice(0, 6).map((label) => {
     const id = slugifyId(label);
     const corpus = `${optionCorpus.get(label) ?? ''} ${sharedCorpus}`;
     const scores: Record<string, number> = {};
     let weightedSum = 0;
 
-    for (let cIdx = 0; cIdx < criteria.length; cIdx += 1) {
-      const crit = criteria[cIdx];
-      const base = 4 + ((idx + cIdx) % 2);
-      const score = extractEvidenceScore(corpus, `${label} ${crit.label}`, base);
+    for (const crit of criteria) {
+      const score = extractEvidenceScore(corpus, `${label} ${crit.label}`, 4);
       scores[crit.id] = score;
       weightedSum += score * crit.weight;
     }

@@ -25,6 +25,7 @@ const PROJECT_ROOT = process.env.VISHWAKARMA_ROOT
 const HARNESS_ROOT = join(PROJECT_ROOT, 'harness');
 const DSH_HOME = process.env.DSH_HOME ?? join(PROJECT_ROOT, '.dsh');
 const PREFERENCES_PATH = join(DSH_HOME, 'provider.json');
+const CREDENTIALS_PATH = join(DSH_HOME, '.credentials.yaml');
 const RUNTIME_PATCH_PATH = join(DSH_HOME, 'vishwakarma.cordis.yml');
 
 const ProviderConfigSchema = z.object({
@@ -45,6 +46,10 @@ const CREDENTIAL_REFS: Record<ProviderId, string> = {
   anthropic: 'ANTHROPIC_API_KEY',
   custom: 'CUSTOM_API_KEY',
 };
+
+function isEnoent(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === 'ENOENT';
+}
 
 function publicError(error: unknown): string {
   const message = error instanceof Error ? error.message : 'Unknown dsh failure';
@@ -105,6 +110,7 @@ export class DshSessionNotFoundError extends Error {
 export class DshRuntimeManager {
   private preferences: ProviderPreferences | undefined;
   private harness: DeepSeekHarness | undefined;
+  private credentialsCache: { mtimeMs: number; status: Record<ProviderId, boolean> } | undefined;
   private readonly activeSessions = new Set<string>();
   private queue: Promise<void> = Promise.resolve();
 
@@ -119,13 +125,24 @@ export class DshRuntimeManager {
     try {
       const parsed = ProviderPreferencesSchema.safeParse(JSON.parse(await readFile(PREFERENCES_PATH, 'utf8')));
       this.preferences = parsed.success ? parsed.data : defaultPreferences();
-    } catch {
+    } catch (error) {
+      if (!isEnoent(error)) {
+        console.warn('[dshRuntime] Failed to load provider.json; using defaults:', publicError(error));
+      }
       this.preferences = defaultPreferences();
     }
     return this.preferences;
   }
 
   private async readConfiguredProviders(): Promise<Record<ProviderId, boolean>> {
+    const fileMtime = await stat(CREDENTIALS_PATH)
+      .then((info) => info.mtimeMs)
+      .catch(() => -1);
+
+    if (this.credentialsCache && this.credentialsCache.mtimeMs === fileMtime) {
+      return { ...this.credentialsCache.status };
+    }
+
     const status: Record<ProviderId, boolean> = {
       'nvidia-nim': false,
       openrouter: false,
@@ -135,7 +152,7 @@ export class DshRuntimeManager {
     };
     const ctx = new Context();
     const fiber = ctx.plugin(LocalCredentialProvider, {
-      path: join(DSH_HOME, '.credentials.yaml'),
+      path: CREDENTIALS_PATH,
       watch: false,
     });
     try {
@@ -144,8 +161,11 @@ export class DshRuntimeManager {
         const raw = await resolveCredentialRef(ctx, credentialRef(CREDENTIAL_REFS[preset.id])).catch(() => undefined);
         status[preset.id] = typeof raw === 'string' && raw.trim().length > 0;
       }
-    } catch {
-      // Missing or unreadable credentials file degrades cleanly to false flags.
+      this.credentialsCache = { mtimeMs: fileMtime, status: { ...status } };
+    } catch (error) {
+      if (!isEnoent(error)) {
+        console.warn('[dshRuntime] Failed to inspect credentials:', publicError(error));
+      }
     } finally {
       await fiber.dispose().catch(() => undefined);
     }
@@ -282,39 +302,42 @@ export class DshRuntimeManager {
     });
   }
 
-  listSessions(): Promise<DshPersistedSessionSummary[]> {
-    return this.serialize(async () => {
-      const sessionsRoot = join(DSH_HOME, 'sessions');
-      try {
-        const entries = await readdir(sessionsRoot, { withFileTypes: true });
-        const summaries: DshPersistedSessionSummary[] = [];
-        for (const entry of entries) {
-          if (entry.name.startsWith('.')) continue;
-          const id = entry.name.replace(/\.(jsonl|zst|json)(\.zst)?$/i, '');
-          if (!id) continue;
-          const info = await stat(join(sessionsRoot, entry.name)).catch(() => null);
-          if (!info) continue;
-          summaries.push({ id, updatedAt: Math.round(info.mtimeMs) });
-        }
-        return summaries
-          .sort((a, b) => b.updatedAt - a.updatedAt)
-          .slice(0, 25);
-      } catch {
-        return [];
+  /** Read-only session listing runs outside the harness queue so UI stays responsive mid-stream. */
+  async listSessions(): Promise<DshPersistedSessionSummary[]> {
+    const sessionsRoot = join(DSH_HOME, 'sessions');
+    try {
+      const entries = await readdir(sessionsRoot, { withFileTypes: true });
+      const settled = await Promise.all(
+        entries
+          .filter((entry) => !entry.name.startsWith('.'))
+          .map(async (entry) => {
+            const id = entry.name.replace(/\.(jsonl|zst|json)(\.zst)?$/i, '');
+            if (!id) return null;
+            const info = await stat(join(sessionsRoot, entry.name)).catch(() => null);
+            return info ? { id, updatedAt: Math.round(info.mtimeMs) } : null;
+          }),
+      );
+      return settled
+        .filter((item): item is DshPersistedSessionSummary => item !== null)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, 25);
+    } catch (error) {
+      if (!isEnoent(error)) {
+        console.warn('[dshRuntime] Failed to list sessions:', publicError(error));
       }
-    });
+      return [];
+    }
   }
 
-  getProviderStatus(): Promise<DshProviderStatus> {
-    return this.serialize(async () => {
-      const preferences = await this.ensurePreferences();
-      const configuredProviders = await this.readConfiguredProviders();
-      return {
-        preferences,
-        configuredProviders,
-        hasActiveApiKey: configuredProviders[preferences.providerId] ?? false,
-      };
-    });
+  /** Read-only provider status runs outside the harness queue so settings open instantly mid-stream. */
+  async getProviderStatus(): Promise<DshProviderStatus> {
+    const preferences = await this.ensurePreferences();
+    const configuredProviders = await this.readConfiguredProviders();
+    return {
+      preferences,
+      configuredProviders,
+      hasActiveApiKey: configuredProviders[preferences.providerId] ?? false,
+    };
   }
 
   health(): Promise<DshHealth> {
@@ -348,7 +371,7 @@ export class DshRuntimeManager {
       await mkdir(DSH_HOME, { recursive: true });
       const ctx = new Context();
       const fiber = ctx.plugin(LocalCredentialProvider, {
-        path: join(DSH_HOME, '.credentials.yaml'),
+        path: CREDENTIALS_PATH,
         watch: false,
       });
       try {
@@ -364,6 +387,7 @@ export class DshRuntimeManager {
       await writeJsonAtomic(PREFERENCES_PATH, preferences);
       await this.closeHarness();
       this.preferences = preferences;
+      this.credentialsCache = undefined;
       const configuredProviders = await this.readConfiguredProviders();
       return {
         synced: true,

@@ -32,10 +32,70 @@ function existingIds(snapshot: SceneSnapshot, ids: readonly string[]): string[] 
   return [...new Set(ids)].filter((id) => snapshot.nodes[id] !== undefined);
 }
 
+function removeNodeFromGroups(
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  excludeGroupId?: string,
+): Set<string> {
+  const emptiedGroupIds = new Set<string>();
+  for (const [groupId, group] of Object.entries(snapshot.groups)) {
+    if (groupId === excludeGroupId || !group.nodeIds.includes(nodeId)) continue;
+    group.nodeIds = group.nodeIds.filter((id) => id !== nodeId);
+    if (group.nodeIds.length === 0) {
+      delete snapshot.groups[groupId];
+      emptiedGroupIds.add(groupId);
+    }
+  }
+  if (emptiedGroupIds.size > 0) {
+    for (const group of Object.values(snapshot.groups)) {
+      if (group.parentGroupId && emptiedGroupIds.has(group.parentGroupId)) {
+        delete group.parentGroupId;
+      }
+    }
+    snapshot.annotations = snapshot.annotations.filter(
+      (annotation) => !emptiedGroupIds.has(annotation.targetId),
+    );
+  }
+  return emptiedGroupIds;
+}
+
+function pruneInvalidParentGroups(snapshot: SceneSnapshot): void {
+  for (const group of Object.values(snapshot.groups)) {
+    if (group.parentGroupId && !snapshot.groups[group.parentGroupId]) {
+      delete group.parentGroupId;
+    }
+  }
+}
+
+function generateAnnotationId(
+  snapshot: SceneSnapshot,
+  targetId: string,
+  style: SceneAnnotation['style'],
+): string {
+  const existing = new Set(snapshot.annotations.map((ann) => ann.id));
+  let counter = snapshot.annotations.length + 1;
+  let candidate = `ann-${targetId}-${style}-${counter}`;
+  while (existing.has(candidate)) {
+    counter += 1;
+    candidate = `ann-${targetId}-${style}-${counter}`;
+  }
+  return candidate;
+}
+
 function upsertNode(snapshot: SceneSnapshot, node: SceneNode): void {
+  const prevGroupId = snapshot.nodes[node.id]?.groupId;
   const copy = clone(node);
+  if (prevGroupId && prevGroupId !== copy.groupId) {
+    removeNodeFromGroups(snapshot, copy.id, copy.groupId);
+  }
   if (!snapshot.nodes[copy.id]) snapshot.nodeOrder.push(copy.id);
   snapshot.nodes[copy.id] = copy;
+  if (copy.groupId) {
+    const targetGroup = snapshot.groups[copy.groupId];
+    if (targetGroup && !targetGroup.nodeIds.includes(copy.id)) {
+      targetGroup.nodeIds.push(copy.id);
+    }
+  }
 }
 
 function updateNode(snapshot: SceneSnapshot, id: string, changes: SceneNodeChanges): void {
@@ -45,8 +105,15 @@ function updateNode(snapshot: SceneSnapshot, id: string, changes: SceneNodeChang
   if (changes.subtitle !== undefined) node.subtitle = changes.subtitle;
   if (changes.kind !== undefined) node.kind = changes.kind;
   if (changes.status !== undefined) node.status = changes.status;
-  if (changes.groupId !== undefined) node.groupId = changes.groupId;
   if (changes.meta !== undefined) node.meta = clone(changes.meta);
+  if (changes.groupId !== undefined && changes.groupId !== node.groupId) {
+    removeNodeFromGroups(snapshot, id, changes.groupId);
+    node.groupId = changes.groupId;
+    const nextGroup = snapshot.groups[changes.groupId];
+    if (nextGroup && !nextGroup.nodeIds.includes(id)) {
+      nextGroup.nodeIds.push(id);
+    }
+  }
 }
 
 function removeNode(snapshot: SceneSnapshot, id: string): void {
@@ -57,14 +124,8 @@ function removeNode(snapshot: SceneSnapshot, id: string): void {
     if (edge.source === id || edge.target === id) delete snapshot.edges[edgeId];
   }
   snapshot.edgeOrder = snapshot.edgeOrder.filter((edgeId) => snapshot.edges[edgeId] !== undefined);
-  const removedTargets = new Set<string>([id]);
-  for (const [groupId, group] of Object.entries(snapshot.groups)) {
-    group.nodeIds = group.nodeIds.filter((nodeId) => nodeId !== id);
-    if (group.nodeIds.length === 0) {
-      delete snapshot.groups[groupId];
-      removedTargets.add(groupId);
-    }
-  }
+  const emptied = removeNodeFromGroups(snapshot, id);
+  const removedTargets = new Set<string>([id, ...emptied]);
   snapshot.annotations = snapshot.annotations.filter(
     (annotation) => !removedTargets.has(annotation.targetId),
   );
@@ -87,16 +148,26 @@ function upsertEdge(snapshot: SceneSnapshot, edge: SceneEdge): void {
 function upsertGroup(snapshot: SceneSnapshot, group: SceneGroup): void {
   const nodeIds = existingIds(snapshot, group.nodeIds);
   if (nodeIds.length === 0) return;
-  for (const [otherId, other] of Object.entries(snapshot.groups)) {
-    if (otherId === group.id) continue;
-    other.nodeIds = other.nodeIds.filter((id) => !nodeIds.includes(id));
-    if (other.nodeIds.length === 0) delete snapshot.groups[otherId];
-  }
-  snapshot.groups[group.id] = { ...clone(group), nodeIds };
   for (const id of nodeIds) {
+    removeNodeFromGroups(snapshot, id, group.id);
     const node = snapshot.nodes[id];
     if (node) node.groupId = group.id;
   }
+  const existing = snapshot.groups[group.id];
+  const nextGroup: SceneGroup = {
+    id: group.id,
+    label: group.label,
+    nodeIds,
+  };
+  const parentGroupId = group.parentGroupId ?? existing?.parentGroupId;
+  if (parentGroupId && parentGroupId !== group.id) {
+    nextGroup.parentGroupId = parentGroupId;
+  }
+  const status = group.status ?? existing?.status;
+  if (status) {
+    nextGroup.status = status;
+  }
+  snapshot.groups[group.id] = nextGroup;
 }
 
 function upsertAnnotation(snapshot: SceneSnapshot, annotation: SceneAnnotation): void {
@@ -115,13 +186,18 @@ function carryScene(snapshot: SceneSnapshot, previous: SceneSnapshot, ids: reado
   const carry = new Set(ids);
   for (const id of previous.nodeOrder) {
     const node = previous.nodes[id];
-    if (node && carry.has(id)) upsertNode(snapshot, node);
+    if (node && carry.has(id)) {
+      const cloned = clone(node);
+      delete cloned.groupId;
+      upsertNode(snapshot, cloned);
+    }
   }
   for (const id of previous.edgeOrder) {
     const edge = previous.edges[id];
     if (edge) upsertEdge(snapshot, edge);
   }
   for (const group of Object.values(previous.groups)) upsertGroup(snapshot, group);
+  pruneInvalidParentGroups(snapshot);
   for (const annotation of previous.annotations) upsertAnnotation(snapshot, annotation);
   snapshot.selection = clone(previous.selection);
   snapshot.selection.selectedNodeIds = existingIds(snapshot, previous.selection.selectedNodeIds);
@@ -138,6 +214,7 @@ function applyPayload(snapshot: SceneSnapshot, update: Extract<CanvasUpdate, { a
   for (const node of payload.nodes ?? []) upsertNode(snapshot, node);
   for (const edge of payload.edges ?? []) upsertEdge(snapshot, edge);
   for (const group of payload.groups ?? []) upsertGroup(snapshot, group);
+  pruneInvalidParentGroups(snapshot);
   for (const annotation of payload.annotations ?? []) upsertAnnotation(snapshot, annotation);
   if (payload.focusIds) snapshot.selection.focusedNodeIds = existingIds(snapshot, payload.focusIds);
 }
@@ -176,7 +253,7 @@ export function reduceCanvasUpdate(previous: SceneSnapshot, update: CanvasUpdate
         upsertGroup(next, { id: op.groupId, label: op.label, nodeIds: op.nodeIds });
         break;
       case 'add_annotation': {
-        const id = op.id ?? `ann-${op.targetId}-${op.style}-${next.annotations.length + 1}`;
+        const id = op.id ?? generateAnnotationId(next, op.targetId, op.style);
         upsertAnnotation(next, { ...op, id });
         break;
       }
@@ -193,12 +270,32 @@ function boundedLabel(value: string): string {
   return value.length <= 80 ? value : `${value.slice(0, 79)}…`;
 }
 
-/** Render bounded canonical Scene Graph JSON for the next model request. */
+/**
+ * Render bounded canonical Scene Graph JSON for the next model request.
+ * Prioritizes focused nodes and their 1-hop neighbors when truncating under `maxChars`,
+ * and prunes dangling edges referencing dropped nodes.
+ */
 export function renderCanonicalSceneSummary(snapshot: SceneSnapshot, maxChars = 1000): string {
   if (!Number.isSafeInteger(maxChars) || maxChars < 2) throw new RangeError('maxChars must be at least 2');
+
+  const focusedSet = new Set(snapshot.selection.focusedNodeIds);
+  const neighborSet = new Set<string>();
+  for (const edgeId of snapshot.edgeOrder) {
+    const edge = snapshot.edges[edgeId];
+    if (!edge) continue;
+    if (focusedSet.has(edge.source)) neighborSet.add(edge.target);
+    if (focusedSet.has(edge.target)) neighborSet.add(edge.source);
+  }
+
+  const prioritizedNodeIds = [
+    ...snapshot.nodeOrder.filter((id) => focusedSet.has(id)),
+    ...snapshot.nodeOrder.filter((id) => !focusedSet.has(id) && neighborSet.has(id)),
+    ...snapshot.nodeOrder.filter((id) => !focusedSet.has(id) && !neighborSet.has(id)),
+  ];
+
   const summary = {
     s: snapshot.activeSurface,
-    n: snapshot.nodeOrder.flatMap((id) => {
+    n: prioritizedNodeIds.flatMap((id) => {
       const node = snapshot.nodes[id];
       return node ? [{ id, l: boundedLabel(node.label), k: node.kind, st: node.status }] : [];
     }),
@@ -216,6 +313,10 @@ export function renderCanonicalSceneSummary(snapshot: SceneSnapshot, maxChars = 
   while (json.length > maxChars && collections.some((entries) => entries.length > 0)) {
     const largest = collections.reduce((left, right) => left.length >= right.length ? left : right);
     largest.pop();
+    if (largest === summary.n) {
+      const keptIds = new Set(summary.n.map((entry) => entry.id));
+      summary.e = summary.e.filter((edge) => keptIds.has(edge.s) && keptIds.has(edge.t));
+    }
     json = JSON.stringify(summary);
   }
   if (json.length <= maxChars) return json;
