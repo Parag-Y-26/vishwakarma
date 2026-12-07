@@ -21,19 +21,20 @@ export interface SimulationHudProps {
   onReset: () => void;
 }
 
-const CARD_W = 216;
-const CARD_H = 114;
-const COLS = 3;
-const GAP_X = 40;
-const GAP_Y = 36;
-const PAD_X = 28;
-const TOP_Y = 74;
+export const SIM_CARD_W = 216;
+export const SIM_CARD_H = 114;
+export const SIM_COLS = 3;
+export const SIM_GAP_X = 92;
+export const SIM_GAP_Y = 64;
+export const SIM_PAD_X = 28;
+export const SIM_TOP_Y = 74;
+
 const SIM_ARROW_ID = 'vk-sim-arrow';
 const SIM_ARROW_ACCENT_ID = 'vk-sim-arrow-accent';
 
 /**
  * Pure-SVG Capacity & Formula Simulation board powered by `mathjs` evaluations
- * with directed flow edges, real-time utilization bars, and pulsing burnt-amber overload rings.
+ * with non-overlapping directed flow edges, real-time utilization bars, and pulsing overload rings.
  */
 export function SimulationSvgLayer({
   spec,
@@ -45,27 +46,32 @@ export function SimulationSvgLayer({
   onHoverNode,
 }: SimulationSvgProps) {
   const selectedSet = new Set(selectedNodeIds);
-  const cols = Math.min(COLS, Math.max(1, evaluated.length));
-  const totalWidth = Math.max(520, PAD_X * 2 + cols * (CARD_W + GAP_X) - GAP_X);
+  const cols = Math.min(SIM_COLS, Math.max(1, evaluated.length));
+  const totalWidth = Math.max(520, SIM_PAD_X * 2 + cols * (SIM_CARD_W + SIM_GAP_X) - SIM_GAP_X);
   const overloadedCount = evaluated.filter((n) => n.overloaded).length;
 
-  const cardPositions = new Map<string, { x: number; y: number; cx: number; cy: number }>();
+  const cardPositions = new Map<string, { x: number; y: number; cx: number; cy: number; row: number; col: number }>();
   evaluated.forEach((item, idx) => {
     const col = idx % cols;
     const row = Math.floor(idx / cols);
-    const x = PAD_X + col * (CARD_W + GAP_X);
-    const y = TOP_Y + row * (CARD_H + GAP_Y);
+    const x = SIM_PAD_X + col * (SIM_CARD_W + SIM_GAP_X);
+    const y = SIM_TOP_Y + row * (SIM_CARD_H + SIM_GAP_Y);
     cardPositions.set(item.nodeId, {
       x,
       y,
-      cx: x + CARD_W / 2,
-      cy: y + CARD_H / 2,
+      cx: x + SIM_CARD_W / 2,
+      cy: y + SIM_CARD_H / 2,
+      row,
+      col,
     });
   });
 
   const validEdges = edges.filter(
     (edge) => cardPositions.has(edge.source) && cardPositions.has(edge.target) && edge.source !== edge.target,
   );
+
+  // Track how many cross-row edges share the same row gap so their curves and labels stagger cleanly.
+  const rowBandCounts = new Map<string, number>();
 
   return (
     <g data-surface="simulation">
@@ -95,7 +101,7 @@ export function SimulationSvgLayer({
       </defs>
 
       <text
-        x={PAD_X}
+        x={SIM_PAD_X}
         y={34}
         fill="#38240D"
         fontSize={16}
@@ -105,7 +111,7 @@ export function SimulationSvgLayer({
         {spec.title}
       </text>
       <text
-        x={PAD_X}
+        x={SIM_PAD_X}
         y={54}
         fill="#713600"
         fontSize={11.5}
@@ -119,32 +125,43 @@ export function SimulationSvgLayer({
           {validEdges.map((edge) => {
             const src = cardPositions.get(edge.source)!;
             const dst = cardPositions.get(edge.target)!;
-            const sameRow = Math.abs(src.y - dst.y) < 1;
-            const startX = sameRow
-              ? src.x < dst.x
-                ? src.x + CARD_W
-                : src.x
-              : src.cx;
-            const startY = sameRow
-              ? src.cy
-              : src.y < dst.y
-                ? src.y + CARD_H
-                : src.y;
-            const endX = sameRow
-              ? src.x < dst.x
-                ? dst.x
-                : dst.x + CARD_W
-              : dst.cx;
-            const endY = sameRow
-              ? dst.cy
-              : src.y < dst.y
-                ? dst.y
-                : dst.y + CARD_H;
-            const midX = (startX + endX) / 2;
-            const midY = (startY + endY) / 2;
-            const d = sameRow
-              ? `M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`
-              : `M ${startX} ${startY} C ${startX} ${midY}, ${endX} ${midY}, ${endX} ${endY}`;
+            const sameRow = src.row === dst.row;
+            const adjacentHorizontal = sameRow && Math.abs(src.col - dst.col) === 1;
+
+            let startX: number;
+            let startY: number;
+            let endX: number;
+            let endY: number;
+            let d: string;
+            let labelX: number;
+            let labelY: number;
+
+            if (adjacentHorizontal) {
+              const goingRight = src.x < dst.x;
+              startX = goingRight ? src.x + SIM_CARD_W : src.x;
+              startY = src.cy;
+              endX = goingRight ? dst.x : dst.x + SIM_CARD_W;
+              endY = dst.cy;
+              labelX = (startX + endX) / 2;
+              labelY = startY;
+              d = `M ${startX} ${startY} L ${endX} ${endY}`;
+            } else {
+              const goingDown = src.row <= dst.row;
+              const bandKey = `${Math.min(src.row, dst.row)}-${Math.max(src.row, dst.row)}`;
+              const bandIdx = rowBandCounts.get(bandKey) ?? 0;
+              rowBandCounts.set(bandKey, bandIdx + 1);
+              const stagger = ((bandIdx % 3) - 1) * 14;
+
+              startX = src.cx + stagger * 0.6;
+              startY = goingDown ? src.y + SIM_CARD_H : src.y;
+              endX = dst.cx + stagger * 0.6;
+              endY = goingDown ? dst.y : dst.y + SIM_CARD_H;
+              const midY = (startY + endY) / 2 + stagger * 0.7;
+              labelX = (startX + endX) / 2;
+              labelY = midY;
+              d = `M ${startX} ${startY} C ${startX} ${midY}, ${endX} ${midY}, ${endX} ${endY}`;
+            }
+
             const highlighted =
               edge.status === 'active' ||
               edge.status === 'warning' ||
@@ -152,11 +169,17 @@ export function SimulationSvgLayer({
               selectedSet.has(edge.target) ||
               hoveredNodeId === edge.source ||
               hoveredNodeId === edge.target;
-            const trimmedLabel = edge.label?.trim().slice(0, 22);
-            const pillW = trimmedLabel ? Math.max(42, trimmedLabel.length * 6.5 + 16) : 0;
+            const rawLabel = edge.label?.trim() ?? '';
+            const maxChars = adjacentHorizontal ? 11 : 18;
+            const displayLabel =
+              rawLabel.length > maxChars ? `${rawLabel.slice(0, maxChars - 1)}…` : rawLabel;
+            const pillW = displayLabel
+              ? Math.min(adjacentHorizontal ? SIM_GAP_X - 14 : 132, Math.max(38, displayLabel.length * 6.1 + 14))
+              : 0;
 
             return (
               <g key={edge.id} data-sim-edge-id={edge.id}>
+                {rawLabel && <title>{rawLabel}</title>}
                 <path
                   d={d}
                   fill="none"
@@ -166,8 +189,8 @@ export function SimulationSvgLayer({
                   strokeDasharray={edge.dashed ? '6 4' : undefined}
                   markerEnd={`url(#${highlighted ? SIM_ARROW_ACCENT_ID : SIM_ARROW_ID})`}
                 />
-                {trimmedLabel && (
-                  <g transform={`translate(${midX}, ${midY})`}>
+                {displayLabel && (
+                  <g transform={`translate(${labelX}, ${labelY})`}>
                     <rect
                       x={-pillW / 2}
                       y={-9}
@@ -181,11 +204,11 @@ export function SimulationSvgLayer({
                       y={3}
                       textAnchor="middle"
                       fill="#FDFBD4"
-                      fontSize={9.5}
+                      fontSize={9}
                       fontWeight={500}
                       fontFamily="JetBrains Mono, ui-monospace, monospace"
                     >
-                      {trimmedLabel}
+                      {displayLabel}
                     </text>
                   </g>
                 )}
@@ -198,8 +221,8 @@ export function SimulationSvgLayer({
       {evaluated.length === 0 ? (
         <g>
           <rect
-            x={PAD_X}
-            y={TOP_Y}
+            x={SIM_PAD_X}
+            y={SIM_TOP_Y}
             width={420}
             height={88}
             rx={16}
@@ -208,7 +231,7 @@ export function SimulationSvgLayer({
             strokeWidth={1.3}
             strokeDasharray="5 4"
           />
-          <text x={PAD_X + 20} y={TOP_Y + 48} fill="#713600" fontSize={12.5} fontFamily="Inter, sans-serif">
+          <text x={SIM_PAD_X + 20} y={SIM_TOP_Y + 48} fill="#713600" fontSize={12.5} fontFamily="Inter, sans-serif">
             Add nodes or specify simulation formulas in payload.config.
           </text>
         </g>
@@ -241,8 +264,8 @@ export function SimulationSvgLayer({
                 <motion.rect
                   x={x - 6}
                   y={y - 6}
-                  width={CARD_W + 12}
-                  height={CARD_H + 12}
+                  width={SIM_CARD_W + 12}
+                  height={SIM_CARD_H + 12}
                   rx={22}
                   fill="rgba(192, 88, 0, 0.08)"
                   stroke="#C05800"
@@ -256,8 +279,8 @@ export function SimulationSvgLayer({
               <rect
                 x={x}
                 y={y + 3}
-                width={CARD_W}
-                height={CARD_H}
+                width={SIM_CARD_W}
+                height={SIM_CARD_H}
                 rx={16}
                 fill="#38240D"
                 fillOpacity={0.07}
@@ -266,8 +289,8 @@ export function SimulationSvgLayer({
               <rect
                 x={x}
                 y={y}
-                width={CARD_W}
-                height={CARD_H}
+                width={SIM_CARD_W}
+                height={SIM_CARD_H}
                 rx={16}
                 fill="#FFFFFF"
                 stroke={isSelected || isHovered || item.overloaded ? '#C05800' : '#713600'}
@@ -282,11 +305,11 @@ export function SimulationSvgLayer({
                 fontWeight={600}
                 fontFamily="Inter, system-ui, sans-serif"
               >
-                {item.label.slice(0, 22)}
+                {item.label.length > 22 ? `${item.label.slice(0, 21)}…` : item.label}
               </text>
 
               <circle
-                cx={x + CARD_W - 16}
+                cx={x + SIM_CARD_W - 16}
                 cy={y + 20}
                 r={4.5}
                 fill={item.overloaded ? '#C05800' : '#38240D'}
@@ -305,7 +328,7 @@ export function SimulationSvgLayer({
               <rect
                 x={x + 14}
                 y={y + 56}
-                width={CARD_W - 28}
+                width={SIM_CARD_W - 28}
                 height={10}
                 rx={5}
                 fill="#F4EFE4"
@@ -313,7 +336,7 @@ export function SimulationSvgLayer({
               <rect
                 x={x + 14}
                 y={y + 56}
-                width={Math.round((CARD_W - 28) * fillRatio)}
+                width={Math.round((SIM_CARD_W - 28) * fillRatio)}
                 height={10}
                 rx={5}
                 fill={item.overloaded ? '#C05800' : '#713600'}
@@ -331,7 +354,7 @@ export function SimulationSvgLayer({
               </text>
 
               <text
-                x={x + CARD_W - 14}
+                x={x + SIM_CARD_W - 14}
                 y={y + 101}
                 textAnchor="end"
                 fill={item.overloaded ? '#C05800' : '#713600'}
@@ -348,9 +371,9 @@ export function SimulationSvgLayer({
 
       {totalWidth > 0 && evaluated.length > 1 && (
         <line
-          x1={PAD_X}
+          x1={SIM_PAD_X}
           y1={62}
-          x2={totalWidth - PAD_X}
+          x2={totalWidth - SIM_PAD_X}
           y2={62}
           stroke="#713600"
           strokeOpacity={0.18}

@@ -26,6 +26,35 @@ body {
   overflow-x: hidden;
 }
 
+/* Lock desktop split-screen to the viewport so only the inner chat feed scrolls
+   and the right-hand SVG canvas stays fixed without elongating. */
+@media (min-width: 1024px) {
+  html,
+  body {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  body > div {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  body > div > main {
+    min-height: 0 !important;
+    overflow: hidden;
+  }
+
+  body > div > main > section {
+    min-height: 0 !important;
+    height: 100%;
+    max-height: 100%;
+    overflow: hidden;
+  }
+}
+
 .dot-grid {
   background-color: var(--cream);
   background-image: radial-gradient(rgba(113, 54, 0, 0.22) 1.15px, transparent 1.15px);
