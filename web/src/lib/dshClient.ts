@@ -1,19 +1,52 @@
 import { z } from 'zod';
 import { DshEventSchema, DshRunRequestSchema, type DshEvent, type DshRunRequest } from './dshEvents';
-import type { ProviderConfig } from './providers';
+import { ProviderIdSchema, type ProviderConfig, type ProviderId } from './providers';
 
 const DSH_API_BASE = process.env.NEXT_PUBLIC_DSH_URL ?? '/api/dsh';
 
 const DshHealthSchema = z.object({
   connected: z.boolean(),
   endpoint: z.string(),
+  providerId: ProviderIdSchema.optional(),
+  hasApiKey: z.boolean().optional(),
   error: z.string().optional(),
 });
 
 export interface DshHealthStatus {
   connected: boolean;
   endpoint: string;
+  providerId?: ProviderId;
+  hasApiKey?: boolean;
   error?: string;
+}
+
+const ConfiguredProvidersSchema = z.record(z.string(), z.boolean());
+
+const DshProviderStatusSchema = z.object({
+  preferences: z.object({
+    providerId: ProviderIdSchema,
+    baseUrl: z.string().url(),
+    modelId: z.string().min(1),
+  }),
+  configuredProviders: ConfiguredProvidersSchema,
+  hasActiveApiKey: z.boolean(),
+});
+
+export interface DshProviderStatus {
+  preferences: {
+    providerId: ProviderId;
+    baseUrl: string;
+    modelId: string;
+  };
+  configuredProviders: Partial<Record<ProviderId, boolean>>;
+  hasActiveApiKey: boolean;
+}
+
+export interface DshProviderSyncResult {
+  synced: boolean;
+  error?: string;
+  configuredProviders?: Partial<Record<ProviderId, boolean>>;
+  hasActiveApiKey?: boolean;
 }
 
 const DSH_HEALTH_TIMEOUT_MS = 32_000;
@@ -34,7 +67,23 @@ export async function checkDshHealth(): Promise<DshHealthStatus> {
   }
 }
 
-export async function syncProviderToDsh(config: ProviderConfig): Promise<boolean> {
+export async function fetchDshProviderStatus(): Promise<DshProviderStatus | null> {
+  try {
+    const res = await fetch(`${DSH_API_BASE}/provider`, { method: 'GET' });
+    if (!res.ok) return null;
+    const parsed = DshProviderStatusSchema.safeParse(await res.json());
+    if (!parsed.success) return null;
+    return {
+      preferences: parsed.data.preferences,
+      configuredProviders: parsed.data.configuredProviders as Partial<Record<ProviderId, boolean>>,
+      hasActiveApiKey: parsed.data.hasActiveApiKey,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function syncProviderToDsh(config: ProviderConfig): Promise<DshProviderSyncResult> {
   try {
     const res = await fetch(`${DSH_API_BASE}/provider`, {
       method: 'POST',
@@ -46,11 +95,40 @@ export async function syncProviderToDsh(config: ProviderConfig): Promise<boolean
         modelId: config.modelId,
       }),
     });
-    if (!res.ok) return false;
-    const body: unknown = await res.json();
-    return typeof body === 'object' && body !== null && 'synced' in body && body.synced === true;
+    const body: unknown = await res.json().catch(() => null);
+    if (!res.ok) {
+      const serverError =
+        typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string'
+          ? body.error
+          : `Provider sync failed (HTTP ${res.status})`;
+      return { synced: false, error: serverError };
+    }
+    const synced =
+      typeof body === 'object' && body !== null && 'synced' in body && body.synced === true;
+    if (!synced) {
+      return { synced: false, error: 'Provider sync did not confirm completion.' };
+    }
+    const configuredProviders =
+      typeof body === 'object' &&
+      body !== null &&
+      'configuredProviders' in body &&
+      ConfiguredProvidersSchema.safeParse(body.configuredProviders).success
+        ? (body.configuredProviders as Partial<Record<ProviderId, boolean>>)
+        : undefined;
+    const hasActiveApiKey =
+      typeof body === 'object' &&
+      body !== null &&
+      'hasActiveApiKey' in body &&
+      typeof body.hasActiveApiKey === 'boolean'
+        ? body.hasActiveApiKey
+        : undefined;
+    return {
+      synced: true,
+      ...(configuredProviders ? { configuredProviders } : {}),
+      ...(hasActiveApiKey !== undefined ? { hasActiveApiKey } : {}),
+    };
   } catch {
-    return false;
+    return { synced: false };
   }
 }
 

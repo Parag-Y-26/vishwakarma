@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkDshHealth, streamDshPrompt, syncProviderToDsh } from './dshClient';
+import {
+  checkDshHealth,
+  fetchDshProviderStatus,
+  streamDshPrompt,
+  syncProviderToDsh,
+} from './dshClient';
 import { getDefaultProviderConfig } from './providers';
 
 afterEach(() => {
@@ -9,10 +14,15 @@ afterEach(() => {
 describe('dshClient', () => {
   it('validates health responses and degrades cleanly on network or schema failures', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      JSON.stringify({ connected: true, endpoint: '/api/dsh' }),
+      JSON.stringify({ connected: true, endpoint: '/api/dsh', providerId: 'nvidia-nim', hasApiKey: true }),
       { status: 200, headers: { 'content-type': 'application/json' } },
     )));
-    await expect(checkDshHealth()).resolves.toEqual({ connected: true, endpoint: '/api/dsh' });
+    await expect(checkDshHealth()).resolves.toEqual({
+      connected: true,
+      endpoint: '/api/dsh',
+      providerId: 'nvidia-nim',
+      hasApiKey: true,
+    });
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response('down', { status: 503 })));
     await expect(checkDshHealth()).resolves.toMatchObject({ connected: false });
@@ -27,7 +37,32 @@ describe('dshClient', () => {
     });
   });
 
-  it('syncs only accepted provider fields and handles failures', async () => {
+  it('fetches saved provider status booleans from GET /api/dsh/provider', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({
+        preferences: {
+          providerId: 'nvidia-nim',
+          baseUrl: 'https://integrate.api.nvidia.com/v1',
+          modelId: 'meta/llama-3.3-70b-instruct',
+        },
+        configuredProviders: { 'nvidia-nim': true, openrouter: false },
+        hasActiveApiKey: true,
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+
+    await expect(fetchDshProviderStatus()).resolves.toEqual({
+      preferences: {
+        providerId: 'nvidia-nim',
+        baseUrl: 'https://integrate.api.nvidia.com/v1',
+        modelId: 'meta/llama-3.3-70b-instruct',
+      },
+      configuredProviders: { 'nvidia-nim': true, openrouter: false },
+      hasActiveApiKey: true,
+    });
+  });
+
+  it('syncs only accepted provider fields and preserves server HTTP 400 error messages', async () => {
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
       expect(JSON.parse(String(init?.body))).toEqual({
         providerId: 'openrouter',
@@ -35,15 +70,32 @@ describe('dshClient', () => {
         apiKey: 'sk-test',
         modelId: 'anthropic/claude-3.7-sonnet',
       });
-      return new Response(JSON.stringify({ synced: true }), { status: 200 });
+      return new Response(
+        JSON.stringify({
+          synced: true,
+          configuredProviders: { openrouter: true },
+          hasActiveApiKey: true,
+        }),
+        { status: 200 },
+      );
     });
     vi.stubGlobal('fetch', fetchMock);
 
     const config = { ...getDefaultProviderConfig(), apiKey: 'sk-test' };
-    await expect(syncProviderToDsh(config)).resolves.toBe(true);
+    await expect(syncProviderToDsh(config)).resolves.toEqual({
+      synced: true,
+      configuredProviders: { openrouter: true },
+      hasActiveApiKey: true,
+    });
 
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('bad', { status: 400 })));
-    await expect(syncProviderToDsh(config)).resolves.toBe(false);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ synced: false, error: 'Remote provider endpoints must use HTTPS' }),
+      { status: 400, headers: { 'content-type': 'application/json' } },
+    )));
+    await expect(syncProviderToDsh(config)).resolves.toEqual({
+      synced: false,
+      error: 'Remote provider endpoints must use HTTPS',
+    });
   });
 
   it('parses SSE events including CRLF framing and rejects HTTP errors', async () => {

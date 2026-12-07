@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
-import { credentialRef } from '@deepseek-ai/dsh-credentials';
+import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials';
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local';
 import { DeepSeekHarness, type HarnessNotification, type RunResult } from '@deepseek-ai/dsh-sdk-client';
 import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session';
@@ -77,7 +77,15 @@ function defaultPreferences(): ProviderPreferences {
 export interface DshHealth {
   connected: boolean;
   endpoint: string;
+  providerId?: ProviderId;
+  hasApiKey?: boolean;
   error?: string;
+}
+
+export interface DshProviderStatus {
+  preferences: ProviderPreferences;
+  configuredProviders: Record<ProviderId, boolean>;
+  hasActiveApiKey: boolean;
 }
 
 /** Raised when a requested persisted dsh session cannot be found in storage. */
@@ -110,6 +118,33 @@ export class DshRuntimeManager {
       this.preferences = defaultPreferences();
     }
     return this.preferences;
+  }
+
+  private async readConfiguredProviders(): Promise<Record<ProviderId, boolean>> {
+    const status: Record<ProviderId, boolean> = {
+      'nvidia-nim': false,
+      openrouter: false,
+      openai: false,
+      anthropic: false,
+      custom: false,
+    };
+    const ctx = new Context();
+    const fiber = ctx.plugin(LocalCredentialProvider, {
+      path: join(DSH_HOME, '.credentials.yaml'),
+      watch: false,
+    });
+    try {
+      await fiber;
+      for (const preset of PROVIDER_PRESETS) {
+        const raw = await resolveCredentialRef(ctx, credentialRef(CREDENTIAL_REFS[preset.id])).catch(() => undefined);
+        status[preset.id] = typeof raw === 'string' && raw.trim().length > 0;
+      }
+    } catch {
+      // Missing or unreadable credentials file degrades cleanly to false flags.
+    } finally {
+      await fiber.dispose().catch(() => undefined);
+    }
+    return status;
   }
 
   private async writeRuntimePatch(config: ProviderPreferences): Promise<void> {
@@ -242,19 +277,43 @@ export class DshRuntimeManager {
     });
   }
 
+  getProviderStatus(): Promise<DshProviderStatus> {
+    return this.serialize(async () => {
+      const preferences = await this.ensurePreferences();
+      const configuredProviders = await this.readConfiguredProviders();
+      return {
+        preferences,
+        configuredProviders,
+        hasActiveApiKey: configuredProviders[preferences.providerId] ?? false,
+      };
+    });
+  }
+
   health(): Promise<DshHealth> {
     return this.serialize(async () => {
       try {
+        const preferences = await this.ensurePreferences();
         const harness = await this.getHarness();
         await harness.start();
-        return { connected: true, endpoint: '/api/dsh' };
+        const configuredProviders = await this.readConfiguredProviders();
+        return {
+          connected: true,
+          endpoint: '/api/dsh',
+          providerId: preferences.providerId,
+          hasApiKey: configuredProviders[preferences.providerId] ?? false,
+        };
       } catch (error) {
         return { connected: false, endpoint: '/api/dsh', error: publicError(error) };
       }
     });
   }
 
-  configure(input: unknown): Promise<{ synced: true; preferences: ProviderPreferences }> {
+  configure(input: unknown): Promise<{
+    synced: true;
+    preferences: ProviderPreferences;
+    configuredProviders: Record<ProviderId, boolean>;
+    hasActiveApiKey: boolean;
+  }> {
     return this.serialize(async () => {
       const config = ProviderConfigSchema.parse(input);
       assertSecureEndpoint(config);
@@ -277,7 +336,13 @@ export class DshRuntimeManager {
       await writeJsonAtomic(PREFERENCES_PATH, preferences);
       await this.closeHarness();
       this.preferences = preferences;
-      return { synced: true, preferences };
+      const configuredProviders = await this.readConfiguredProviders();
+      return {
+        synced: true,
+        preferences,
+        configuredProviders,
+        hasActiveApiKey: configuredProviders[preferences.providerId] ?? false,
+      };
     });
   }
 

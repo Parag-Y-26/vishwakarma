@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { healthMock, configureMock, forkSessionMock, MockDshSessionNotFoundError } = vi.hoisted(() => {
+const {
+  healthMock,
+  configureMock,
+  getProviderStatusMock,
+  forkSessionMock,
+  MockDshSessionNotFoundError,
+} = vi.hoisted(() => {
   class MockNotFoundError extends Error {
     constructor(message: string) {
       super(message);
@@ -10,6 +16,7 @@ const { healthMock, configureMock, forkSessionMock, MockDshSessionNotFoundError 
   return {
     healthMock: vi.fn(),
     configureMock: vi.fn(),
+    getProviderStatusMock: vi.fn(),
     forkSessionMock: vi.fn(),
     MockDshSessionNotFoundError: MockNotFoundError,
   };
@@ -20,26 +27,60 @@ vi.mock('../../../server/dshRuntime', () => ({
   dshRuntime: {
     health: healthMock,
     configure: configureMock,
+    getProviderStatus: getProviderStatusMock,
     forkSession: forkSessionMock,
   },
 }));
 
 import { GET as getHealth } from './health/route';
-import { POST as postProvider } from './provider/route';
+import { GET as getProvider, POST as postProvider } from './provider/route';
 import { POST as postSessionFork } from './session/fork/route';
 
 beforeEach(() => {
   healthMock.mockReset();
   configureMock.mockReset();
+  getProviderStatusMock.mockReset();
   forkSessionMock.mockReset();
 });
 
 describe('/api/dsh/health and /api/dsh/provider routes', () => {
   it('returns runtime health status JSON', async () => {
-    healthMock.mockResolvedValueOnce({ connected: true, endpoint: '/api/dsh' });
+    healthMock.mockResolvedValueOnce({ connected: true, endpoint: '/api/dsh', providerId: 'nvidia-nim', hasApiKey: true });
     const response = await getHealth();
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ connected: true, endpoint: '/api/dsh' });
+    await expect(response.json()).resolves.toEqual({
+      connected: true,
+      endpoint: '/api/dsh',
+      providerId: 'nvidia-nim',
+      hasApiKey: true,
+    });
+  });
+
+  it('returns saved provider status booleans via GET /api/dsh/provider without exposing keys', async () => {
+    getProviderStatusMock.mockResolvedValueOnce({
+      preferences: {
+        providerId: 'nvidia-nim',
+        baseUrl: 'https://integrate.api.nvidia.com/v1',
+        modelId: 'meta/llama-3.3-70b-instruct',
+      },
+      configuredProviders: {
+        'nvidia-nim': true,
+        openrouter: false,
+        openai: false,
+        anthropic: false,
+        custom: false,
+      },
+      hasActiveApiKey: true,
+    });
+
+    const response = await getProvider();
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({
+      hasActiveApiKey: true,
+      configuredProviders: { 'nvidia-nim': true },
+    });
+    expect(JSON.stringify(body)).not.toContain('nvapi-');
   });
 
   it('returns 200 on valid provider sync and 400 on rejected configuration', async () => {
@@ -50,6 +91,8 @@ describe('/api/dsh/health and /api/dsh/provider routes', () => {
         baseUrl: 'https://openrouter.ai/api/v1',
         modelId: 'anthropic/claude-3.7-sonnet',
       },
+      configuredProviders: { openrouter: true },
+      hasActiveApiKey: true,
     });
 
     const okResponse = await postProvider(new Request('http://localhost/api/dsh/provider', {
@@ -63,7 +106,7 @@ describe('/api/dsh/health and /api/dsh/provider routes', () => {
       }),
     }));
     expect(okResponse.status).toBe(200);
-    await expect(okResponse.json()).resolves.toMatchObject({ synced: true });
+    await expect(okResponse.json()).resolves.toMatchObject({ synced: true, hasActiveApiKey: true });
 
     configureMock.mockRejectedValueOnce(new Error('Remote provider endpoints must use HTTPS'));
     const badResponse = await postProvider(new Request('http://localhost/api/dsh/provider', {
