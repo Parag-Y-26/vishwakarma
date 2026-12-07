@@ -22,7 +22,7 @@ import { CanvasStage } from './canvas/CanvasStage';
 import { PHASE1_DEMO_STEPS } from '@/engine/demoPatches';
 import { downloadStandaloneSvg } from '@/engine/svgExporter';
 import { formatManualEditsForPrompt } from '@/lib/canvasSync';
-import { checkDshHealth, streamDshPrompt } from '@/lib/dshClient';
+import { checkDshHealth, fetchDshProviderStatus, streamDshPrompt } from '@/lib/dshClient';
 import { forkSessionAtTurn, type SessionBranch } from '@/lib/sessionBranching';
 import {
   buildCritiqueCanvasUpdate,
@@ -41,6 +41,7 @@ import {
   loadProviderConfig,
   saveProviderConfig,
   type ProviderConfig,
+  type ProviderId,
 } from '@/lib/providers';
 import { useSceneStore } from '@/store/sceneStore';
 import type { CanvasUpdate, SceneNode, SceneSnapshot } from '@/types/scene';
@@ -141,6 +142,10 @@ export function WorkspaceShell() {
   const [providerConfig, setProviderConfig] = useState<ProviderConfig>(
     getDefaultProviderConfig,
   );
+  const [configuredProviders, setConfiguredProviders] = useState<
+    Partial<Record<ProviderId, boolean>>
+  >({});
+  const [hasActiveApiKey, setHasActiveApiKey] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dshConnected, setDshConnected] = useState(false);
   const [input, setInput] = useState('');
@@ -180,7 +185,27 @@ export function WorkspaceShell() {
 
   useEffect(() => {
     setProviderConfig(loadProviderConfig());
-    checkDshHealth().then((status) => setDshConnected(status.connected));
+    void checkDshHealth().then((status) => {
+      setDshConnected(status.connected);
+      if (status.hasApiKey !== undefined) {
+        setHasActiveApiKey(status.hasApiKey);
+      }
+    });
+    void fetchDshProviderStatus().then((status) => {
+      if (!status) return;
+      setConfiguredProviders(status.configuredProviders);
+      setHasActiveApiKey(status.hasActiveApiKey);
+      setProviderConfig((prev) => {
+        const merged: ProviderConfig = {
+          ...prev,
+          providerId: status.preferences.providerId,
+          baseUrl: status.preferences.baseUrl,
+          modelId: status.preferences.modelId,
+        };
+        saveProviderConfig(merged);
+        return merged;
+      });
+    });
   }, []);
 
   useEffect(() => {
@@ -933,6 +958,7 @@ export function WorkspaceShell() {
         turnLabel={`Turn ${activeTurnIndex}/${maxTurnIndex}`}
         providerConfig={providerConfig}
         dshConnected={dshConnected}
+        hasActiveApiKey={hasActiveApiKey}
         surfaceSwitchDisabled={isSending || isTracing}
         onSelectSurface={(surface) => {
           setSurfaceOverride(null);
@@ -1595,11 +1621,23 @@ export function WorkspaceShell() {
       <ProviderSettingsModal
         open={settingsOpen}
         config={providerConfig}
+        configuredProviders={configuredProviders}
         onClose={() => setSettingsOpen(false)}
-        onSave={(next) => {
+        onSave={(next, meta) => {
           saveProviderConfig(next);
           setProviderConfig(next);
-          void checkDshHealth().then((status) => setDshConnected(status.connected));
+          if (meta?.configuredProviders) {
+            setConfiguredProviders(meta.configuredProviders);
+          }
+          if (meta?.hasActiveApiKey !== undefined) {
+            setHasActiveApiKey(meta.hasActiveApiKey);
+          }
+          void checkDshHealth().then((status) => {
+            setDshConnected(status.connected);
+            if (status.hasApiKey !== undefined) {
+              setHasActiveApiKey(status.hasApiKey);
+            }
+          });
         }}
       />
     </div>
