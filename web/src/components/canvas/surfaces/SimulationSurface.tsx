@@ -2,10 +2,12 @@
 
 import { motion } from 'motion/react';
 import type { EvaluatedSimulationNode, SimulationModelSpec } from '@/engine/surfaces/simulationEngine';
+import type { SceneEdge } from '@/types/scene';
 
 export interface SimulationSvgProps {
   spec: SimulationModelSpec;
   evaluated: EvaluatedSimulationNode[];
+  edges?: SceneEdge[];
   selectedNodeIds: string[];
   hoveredNodeId: string | null;
   onSelectNode: (nodeId: string, additive: boolean) => void;
@@ -22,18 +24,21 @@ export interface SimulationHudProps {
 const CARD_W = 216;
 const CARD_H = 114;
 const COLS = 3;
-const GAP_X = 24;
-const GAP_Y = 24;
+const GAP_X = 40;
+const GAP_Y = 36;
 const PAD_X = 28;
 const TOP_Y = 74;
+const SIM_ARROW_ID = 'vk-sim-arrow';
+const SIM_ARROW_ACCENT_ID = 'vk-sim-arrow-accent';
 
 /**
  * Pure-SVG Capacity & Formula Simulation board powered by `mathjs` evaluations
- * with real-time utilization bars and pulsing burnt-amber overload rings.
+ * with directed flow edges, real-time utilization bars, and pulsing burnt-amber overload rings.
  */
 export function SimulationSvgLayer({
   spec,
   evaluated,
+  edges = [],
   selectedNodeIds,
   hoveredNodeId,
   onSelectNode,
@@ -44,8 +49,51 @@ export function SimulationSvgLayer({
   const totalWidth = Math.max(520, PAD_X * 2 + cols * (CARD_W + GAP_X) - GAP_X);
   const overloadedCount = evaluated.filter((n) => n.overloaded).length;
 
+  const cardPositions = new Map<string, { x: number; y: number; cx: number; cy: number }>();
+  evaluated.forEach((item, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const x = PAD_X + col * (CARD_W + GAP_X);
+    const y = TOP_Y + row * (CARD_H + GAP_Y);
+    cardPositions.set(item.nodeId, {
+      x,
+      y,
+      cx: x + CARD_W / 2,
+      cy: y + CARD_H / 2,
+    });
+  });
+
+  const validEdges = edges.filter(
+    (edge) => cardPositions.has(edge.source) && cardPositions.has(edge.target) && edge.source !== edge.target,
+  );
+
   return (
     <g data-surface="simulation">
+      <defs>
+        <marker
+          id={SIM_ARROW_ID}
+          viewBox="0 0 10 10"
+          refX={8.5}
+          refY={5}
+          markerWidth={6}
+          markerHeight={6}
+          orient="auto"
+        >
+          <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="#713600" />
+        </marker>
+        <marker
+          id={SIM_ARROW_ACCENT_ID}
+          viewBox="0 0 10 10"
+          refX={8.5}
+          refY={5}
+          markerWidth={6}
+          markerHeight={6}
+          orient="auto"
+        >
+          <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="#C05800" />
+        </marker>
+      </defs>
+
       <text
         x={PAD_X}
         y={34}
@@ -66,6 +114,87 @@ export function SimulationSvgLayer({
         {`mathjs live solver · ${evaluated.length} nodes · ${overloadedCount} overloaded`}
       </text>
 
+      {validEdges.length > 0 && (
+        <g data-layer="simulation-edges" pointerEvents="none">
+          {validEdges.map((edge) => {
+            const src = cardPositions.get(edge.source)!;
+            const dst = cardPositions.get(edge.target)!;
+            const sameRow = Math.abs(src.y - dst.y) < 1;
+            const startX = sameRow
+              ? src.x < dst.x
+                ? src.x + CARD_W
+                : src.x
+              : src.cx;
+            const startY = sameRow
+              ? src.cy
+              : src.y < dst.y
+                ? src.y + CARD_H
+                : src.y;
+            const endX = sameRow
+              ? src.x < dst.x
+                ? dst.x
+                : dst.x + CARD_W
+              : dst.cx;
+            const endY = sameRow
+              ? dst.cy
+              : src.y < dst.y
+                ? dst.y
+                : dst.y + CARD_H;
+            const midX = (startX + endX) / 2;
+            const midY = (startY + endY) / 2;
+            const d = sameRow
+              ? `M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`
+              : `M ${startX} ${startY} C ${startX} ${midY}, ${endX} ${midY}, ${endX} ${endY}`;
+            const highlighted =
+              edge.status === 'active' ||
+              edge.status === 'warning' ||
+              selectedSet.has(edge.source) ||
+              selectedSet.has(edge.target) ||
+              hoveredNodeId === edge.source ||
+              hoveredNodeId === edge.target;
+            const trimmedLabel = edge.label?.trim().slice(0, 22);
+            const pillW = trimmedLabel ? Math.max(42, trimmedLabel.length * 6.5 + 16) : 0;
+
+            return (
+              <g key={edge.id} data-sim-edge-id={edge.id}>
+                <path
+                  d={d}
+                  fill="none"
+                  stroke={highlighted ? '#C05800' : '#713600'}
+                  strokeWidth={highlighted ? 2.2 : 1.6}
+                  strokeOpacity={highlighted ? 0.95 : 0.65}
+                  strokeDasharray={edge.dashed ? '6 4' : undefined}
+                  markerEnd={`url(#${highlighted ? SIM_ARROW_ACCENT_ID : SIM_ARROW_ID})`}
+                />
+                {trimmedLabel && (
+                  <g transform={`translate(${midX}, ${midY})`}>
+                    <rect
+                      x={-pillW / 2}
+                      y={-9}
+                      width={pillW}
+                      height={18}
+                      rx={9}
+                      fill="#38240D"
+                    />
+                    <text
+                      x={0}
+                      y={3}
+                      textAnchor="middle"
+                      fill="#FDFBD4"
+                      fontSize={9.5}
+                      fontWeight={500}
+                      fontFamily="JetBrains Mono, ui-monospace, monospace"
+                    >
+                      {trimmedLabel}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+        </g>
+      )}
+
       {evaluated.length === 0 ? (
         <g>
           <rect
@@ -84,11 +213,10 @@ export function SimulationSvgLayer({
           </text>
         </g>
       ) : (
-        evaluated.map((item, idx) => {
-          const col = idx % cols;
-          const row = Math.floor(idx / cols);
-          const x = PAD_X + col * (CARD_W + GAP_X);
-          const y = TOP_Y + row * (CARD_H + GAP_Y);
+        evaluated.map((item) => {
+          const pos = cardPositions.get(item.nodeId)!;
+          const x = pos.x;
+          const y = pos.y;
           const isSelected = selectedSet.has(item.nodeId);
           const isHovered = hoveredNodeId === item.nodeId;
           const fillRatio = Math.min(1, Math.max(0.03, item.utilization));

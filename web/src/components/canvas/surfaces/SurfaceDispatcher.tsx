@@ -31,7 +31,7 @@ import { TimelineHudControls, TimelineSvgLayer } from '@/components/canvas/surfa
 import { WhiteboardHudControls, WhiteboardSvgLayer } from '@/components/canvas/surfaces/WhiteboardSurface';
 import { WireframeHudControls, WireframeSvgLayer } from '@/components/canvas/surfaces/WireframeSurface';
 import { useSceneStore } from '@/store/sceneStore';
-import type { NodeStatus, SceneLayout, SceneSnapshot } from '@/types/scene';
+import type { NodeStatus, SceneEdge, SceneLayout, SceneSnapshot } from '@/types/scene';
 
 function toSyncMilestoneStatus(
   status: NodeStatus,
@@ -278,17 +278,22 @@ export function SurfaceSvgBody({
         </>
       );
 
-    case 'simulation':
+    case 'simulation': {
+      const simEdges: SceneEdge[] = snapshot.edgeOrder
+        .map((id) => snapshot.edges[id])
+        .filter((edge): edge is SceneEdge => Boolean(edge));
       return controller.simSpec ? (
         <SimulationSvgLayer
           spec={controller.simSpec}
           evaluated={controller.simEvaluated}
+          edges={simEdges}
           selectedNodeIds={snapshot.selection.selectedNodeIds}
           hoveredNodeId={hoveredId}
           onSelectNode={onSelectNode}
           onHoverNode={onHoverNode}
         />
       ) : null;
+    }
 
     case 'editorial':
       return controller.editorialLayout ? (
