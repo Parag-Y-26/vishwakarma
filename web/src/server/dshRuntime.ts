@@ -30,7 +30,7 @@ const RUNTIME_PATCH_PATH = join(DSH_HOME, 'vishwakarma.cordis.yml');
 const ProviderConfigSchema = z.object({
   providerId: z.enum(['nvidia-nim', 'openrouter', 'openai', 'anthropic', 'custom']),
   baseUrl: z.string().url(),
-  apiKey: z.string().default(''),
+  apiKey: z.string().trim().default(''),
   modelId: z.string().trim().min(1),
 });
 
@@ -399,4 +399,9 @@ export class DshRuntimeManager {
   }
 }
 
-export const dshRuntime = new DshRuntimeManager();
+const globalForDsh = globalThis as typeof globalThis & {
+  __vishwakarmaDshRuntime?: DshRuntimeManager;
+};
+
+export const dshRuntime =
+  globalForDsh.__vishwakarmaDshRuntime ??= new DshRuntimeManager();

@@ -11,6 +11,16 @@ const SURFACES = [
 
 const STATUSES = ['normal', 'active', 'warning', 'done'] as const;
 
+const OPERATION_KINDS = [
+  'add_node',
+  'update_node',
+  'remove_node',
+  'add_edge',
+  'group_nodes',
+  'add_annotation',
+  'focus',
+] as const;
+
 const string = (description?: string): Record<string, unknown> => ({
   type: 'string',
   ...(description ? { description } : {}),
@@ -25,7 +35,7 @@ const status = { type: 'string', enum: STATUSES };
 
 const meta = {
   type: 'object',
-  additionalProperties: { oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }] },
+  additionalProperties: true,
 };
 
 const node = {
@@ -110,59 +120,54 @@ const payload = {
   },
 };
 
-const operation = (name: string, properties: Record<string, unknown>, required: string[]) => ({
+const operation = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    op: { type: 'string', const: name },
-    ...properties,
-  },
-  required: ['op', ...required],
-});
-
-const operations = [
-  operation('add_node', { node }, ['node']),
-  operation('update_node', { id: string(), changes: nodeChanges }, ['id', 'changes']),
-  operation('remove_node', { id: string() }, ['id']),
-  operation('add_edge', { edge }, ['edge']),
-  operation('group_nodes', {
-    groupId: string(),
-    label: { type: 'string', minLength: 1 },
+    op: {
+      type: 'string',
+      enum: OPERATION_KINDS,
+      description: 'Scene patch operation kind.',
+    },
+    node,
+    id: string('Target node or annotation id.'),
+    changes: nodeChanges,
+    edge,
+    groupId: string('Group id for group_nodes.'),
+    label: { type: 'string', minLength: 1, description: 'Group label for group_nodes.' },
     nodeIds: stringArray(),
-  }, ['groupId', 'label', 'nodeIds']),
-  operation('add_annotation', {
-    id: string(),
-    targetId: { type: 'string', minLength: 1 },
+    targetId: { type: 'string', minLength: 1, description: 'Target node or group id for add_annotation.' },
     style: { type: 'string', enum: ['circle', 'arrow', 'underline'] },
-    note: string(),
-    color: string(),
-  }, ['targetId', 'style']),
-  operation('focus', { nodeIds: stringArray() }, ['nodeIds']),
-];
+    note: string('Optional annotation note.'),
+    color: string('Optional annotation hex color.'),
+  },
+  required: ['op'],
+};
 
 /** Model-facing JSON Schema for the semantic update_canvas argument object. */
 export const CANVAS_UPDATE_TOOL_PARAMETERS: Record<string, unknown> = {
-  oneOf: [
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: { type: 'string', const: 'switch_surface' },
-        surface: { type: 'string', enum: SURFACES },
-        reason: string('Why this surface best matches the user intent.'),
-        carryOverIds: stringArray(),
-        payload,
-      },
-      required: ['action', 'surface', 'reason'],
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    action: {
+      type: 'string',
+      enum: ['switch_surface', 'patch_scene'],
+      description:
+        'Use switch_surface to change the active canvas surface, or patch_scene for incremental scene operations.',
     },
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: { type: 'string', const: 'patch_scene' },
-        ops: { type: 'array', items: { oneOf: operations } },
-      },
-      required: ['action', 'ops'],
+    surface: {
+      type: 'string',
+      enum: SURFACES,
+      description: 'Target surface type. Required when action is switch_surface.',
     },
-  ],
+    reason: string('Why this surface best matches the user intent. Required when action is switch_surface.'),
+    carryOverIds: stringArray(),
+    payload,
+    ops: {
+      type: 'array',
+      items: operation,
+      description: 'Ordered list of scene patch operations. Required when action is patch_scene.',
+    },
+  },
+  required: ['action'],
 };
