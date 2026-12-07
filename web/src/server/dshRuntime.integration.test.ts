@@ -306,6 +306,10 @@ describe.skipIf(!hasHarness)('real dsh SDK canvas composition', () => {
       expect(forkReqText).toContain('Compare fork');
       expect(forkReqText).not.toContain('Switch to simulation');
       expect(forkReqText).not.toContain('Explain the bottleneck');
+
+      const listed = await runtime.listSessions();
+      expect(listed.map((session) => session.id)).toContain('integration-canvas');
+      expect(listed.map((session) => session.id)).toContain(forked.branch.id);
     } finally {
       await runtime.close();
     }

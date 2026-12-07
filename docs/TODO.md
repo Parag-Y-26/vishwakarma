@@ -60,6 +60,10 @@
 - [x] Enable **Creator Mode** (`packages/extensions/`) so users can generate and hot-mount custom SVG surface plugins via chat
 - [x] Sync manual canvas edits (rename, delete, drag, slider change) back into `dsh` session context for the next AI turn
 - [x] Implement clean standalone `.svg` export (`XMLSerializer`) with embedded styles
+- [x] Wire live text/reasoning delta streaming, inline `AgentTracePanel`, `ChatMessageContent` Markdown, `SlashCommandMenu`, `GET /api/dsh/sessions` switcher, and per-branch transcript isolation (`branchTranscripts.ts`) in `WorkspaceShell.tsx`
+- [x] Run Phase 4 full workspace verification (`pnpm -r typecheck`, `pnpm -r test`, `build:web`), fix regressions (`listSessions`, branch `history` isolation, `finishReason: "completed"`), and pass live Next.js + `dsh` smoke test
+- [x] Replace raw `Model ID` text input in `ProviderSettingsModal.tsx` with an API-fetched Model selection menu backed by `POST /api/dsh/models`
+- [x] Unblock read-only `dsh` routes (`getProviderStatus`, `listSessions`, `listModels`), extract isolated `ChatComposer.tsx` with keyboard `SlashCommandMenu`, add 3-state `dsh` status + `Reconnect`, parallelize research fetches, align plugin `scene.ts` reducer, and add adaptive SVG stream throttling
 
 ## Parked / Future Phases (On Hold for V1)
 - [ ] Offline local model presets inside `vishwakarma-providers` (`llama.cpp` on `localhost:8080/v1` with JSON/GBNF grammar constraints, and `Ollama` on `localhost:11434/v1`)

@@ -15,7 +15,12 @@ import {
   type ProviderConfig,
   type ProviderId,
 } from '@/lib/providers';
-import { syncProviderToDsh } from '@/lib/dshClient';
+import {
+  fetchDshModels,
+  syncProviderToDsh,
+  type DshDiscoveredModel,
+} from '@/lib/dshClient';
+import { ModelSelectMenu } from './ModelSelectMenu';
 
 interface UnlimitedSvgHealthState {
   ok: boolean;
@@ -48,8 +53,65 @@ export function ProviderSettingsModal({
   const [syncWarning, setSyncWarning] = useState<string | null>(null);
   const [testingSvg, setTestingSvg] = useState(false);
   const [svgHealth, setSvgHealth] = useState<UnlimitedSvgHealthState | null>(null);
+  const [fetchedModels, setFetchedModels] = useState<DshDiscoveredModel[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
   const wasOpenRef = useRef(false);
   const testAbortRef = useRef<AbortController | null>(null);
+  const modelsAbortRef = useRef<AbortController | null>(null);
+
+  const loadModelsFromApi = async (
+    providerId: ProviderId,
+    baseUrl: string,
+    apiKey: string,
+  ) => {
+    const trimmedUrl = baseUrl.trim();
+    if (!trimmedUrl) {
+      setFetchedModels([]);
+      setModelsError('Enter a Base URL to fetch models.');
+      return;
+    }
+
+    modelsAbortRef.current?.abort();
+    const controller = new AbortController();
+    modelsAbortRef.current = controller;
+    setLoadingModels(true);
+    setModelsError(null);
+
+    try {
+      const result = await fetchDshModels(
+        { providerId, baseUrl: trimmedUrl, apiKey },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+
+      if (result.ok) {
+        setFetchedModels(result.models);
+        setModelsError(null);
+        setDraft((prev) => {
+          if (prev.providerId !== providerId) return prev;
+          if ((!prev.modelId || prev.modelId === 'your-model-id') && result.models[0]) {
+            return { ...prev, modelId: result.models[0].id };
+          }
+          return prev;
+        });
+      } else {
+        setFetchedModels([]);
+        setModelsError(result.error ?? 'Unable to fetch models from API');
+      }
+    } catch (error) {
+      if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+        return;
+      }
+      setFetchedModels([]);
+      setModelsError(error instanceof Error ? error.message : 'Unable to fetch models from API');
+    } finally {
+      if (modelsAbortRef.current === controller) {
+        modelsAbortRef.current = null;
+        setLoadingModels(false);
+      }
+    }
+  };
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
@@ -57,10 +119,13 @@ export function ProviderSettingsModal({
       setSyncWarning(null);
       setSvgHealth(null);
       setTestingSvg(false);
+      void loadModelsFromApi(config.providerId, config.baseUrl, config.apiKey);
     }
     if (!open && wasOpenRef.current) {
       testAbortRef.current?.abort();
       testAbortRef.current = null;
+      modelsAbortRef.current?.abort();
+      modelsAbortRef.current = null;
     }
     wasOpenRef.current = open;
   }, [open, config]);
@@ -68,7 +133,7 @@ export function ProviderSettingsModal({
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
         onClose();
       }
     };
@@ -79,6 +144,7 @@ export function ProviderSettingsModal({
   useEffect(() => {
     return () => {
       testAbortRef.current?.abort();
+      modelsAbortRef.current?.abort();
     };
   }, []);
 
@@ -97,6 +163,7 @@ export function ProviderSettingsModal({
       baseUrl: preset.defaultBaseUrl,
       modelId: preset.defaultModel,
     }));
+    void loadModelsFromApi(id, preset.defaultBaseUrl, '');
   };
 
   const handleTestUnlimitedSvg = async () => {
@@ -152,7 +219,6 @@ export function ProviderSettingsModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
     setSyncWarning(null);
     const normalized: ProviderConfig = {
       ...draft,
@@ -164,6 +230,11 @@ export function ProviderSettingsModal({
         endpoint: draft.unlimitedSvg.endpoint.trim(),
       },
     };
+    if (!normalized.modelId) {
+      setSyncWarning('Select or enter a model from the menu before saving.');
+      return;
+    }
+    setSaving(true);
     const result = await syncProviderToDsh(normalized);
     onSave(
       result.synced ? { ...normalized, apiKey: '' } : normalized,
@@ -257,6 +328,7 @@ export function ProviderSettingsModal({
                 required
                 value={draft.baseUrl}
                 onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })}
+                onBlur={() => void loadModelsFromApi(draft.providerId, draft.baseUrl, draft.apiKey)}
                 className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
                 style={{
                   background: 'var(--backdrop)',
@@ -266,56 +338,53 @@ export function ProviderSettingsModal({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-xs font-medium text-cocoa mb-1">Model ID</label>
-                <input
-                  type="text"
-                  required
-                  value={draft.modelId}
-                  onChange={(e) => setDraft({ ...draft, modelId: e.target.value })}
-                  className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
-                  style={{
-                    background: 'var(--backdrop)',
-                    border: '1px solid rgba(113, 54, 0, 0.2)',
-                    color: 'var(--espresso)',
-                  }}
-                />
-              </div>
+            <ModelSelectMenu
+              value={draft.modelId}
+              models={fetchedModels}
+              loading={loadingModels}
+              error={modelsError}
+              fallbackModel={activePreset.defaultModel}
+              onChange={(modelId) => setDraft((prev) => ({ ...prev, modelId }))}
+              onRefresh={() => void loadModelsFromApi(draft.providerId, draft.baseUrl, draft.apiKey)}
+            />
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-medium text-cocoa">API Key</label>
-                  {hasSavedKeyForDraft && (
-                    <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold m3-pill"
-                      style={{
-                        background: 'rgba(22, 163, 74, 0.12)',
-                        color: '#15803D',
-                      }}
-                    >
-                      <CheckCircle2 className="w-3 h-3" />
-                      Saved in dsh
-                    </span>
-                  )}
-                </div>
-                <input
-                  type="password"
-                  value={draft.apiKey}
-                  placeholder={
-                    hasSavedKeyForDraft
-                      ? 'Saved — leave blank to keep existing key'
-                      : activePreset.keyPlaceholder
-                  }
-                  onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
-                  className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
-                  style={{
-                    background: 'var(--backdrop)',
-                    border: '1px solid rgba(113, 54, 0, 0.2)',
-                    color: 'var(--espresso)',
-                  }}
-                />
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-cocoa">API Key</label>
+                {hasSavedKeyForDraft && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold m3-pill"
+                    style={{
+                      background: 'rgba(22, 163, 74, 0.12)',
+                      color: '#15803D',
+                    }}
+                  >
+                    <CheckCircle2 className="w-3 h-3" />
+                    Saved in dsh
+                  </span>
+                )}
               </div>
+              <input
+                type="password"
+                value={draft.apiKey}
+                placeholder={
+                  hasSavedKeyForDraft
+                    ? 'Saved — leave blank to keep existing key'
+                    : activePreset.keyPlaceholder
+                }
+                onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
+                onBlur={() => {
+                  if (draft.apiKey.trim()) {
+                    void loadModelsFromApi(draft.providerId, draft.baseUrl, draft.apiKey);
+                  }
+                }}
+                className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
+                style={{
+                  background: 'var(--backdrop)',
+                  border: '1px solid rgba(113, 54, 0, 0.2)',
+                  color: 'var(--espresso)',
+                }}
+              />
             </div>
           </div>
 

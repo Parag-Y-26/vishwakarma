@@ -669,4 +669,35 @@ describe('sceneStore', () => {
     store.getState().clearManualEdits();
     expect(store.getState().pendingManualEdits).toEqual([]);
   });
+
+  it('restores independent branch histories without mutating other branches', () => {
+    const store = createSceneStore('graph');
+    store.getState().applyCanvasUpdate({
+      action: 'patch_scene',
+      ops: [{ op: 'add_node', node: { id: 'api', label: 'API' } }],
+    });
+    store.getState().applyCanvasUpdate({
+      action: 'patch_scene',
+      ops: [{ op: 'add_node', node: { id: 'db', label: 'Primary DB' } }],
+    });
+
+    const mainHistory = structuredClone(store.getState().history);
+    const forkedHistory = mainHistory.slice(0, 2);
+
+    store.getState().restoreHistory(forkedHistory, 1);
+    store.getState().applyCanvasUpdate({
+      action: 'patch_scene',
+      ops: [{ op: 'add_node', node: { id: 'cache', label: 'Redis Cache' } }],
+    });
+    expect(store.getState().snapshot.nodes.cache).toBeDefined();
+    expect(store.getState().snapshot.nodes.db).toBeUndefined();
+
+    store.getState().restoreHistory(mainHistory, 99);
+    expect(store.getState().activeTurnIndex).toBe(2);
+    expect(store.getState().snapshot.nodes.db).toBeDefined();
+    expect(store.getState().snapshot.nodes.cache).toBeUndefined();
+
+    store.getState().restoreHistory([], 0);
+    expect(store.getState().activeTurnIndex).toBe(2);
+  });
 });

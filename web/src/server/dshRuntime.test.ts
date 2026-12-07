@@ -102,4 +102,28 @@ describe('DshRuntimeManager cancellation', () => {
 
     expect(events).toEqual([{ type: 'run_error', error: 'Invalid API key' }]);
   });
+
+  it('emits run_complete when dsh finishes a tool-only turn with finishReason "completed" and empty text', async () => {
+    const runtime = new DshRuntimeManager();
+    const run = vi.fn(async () => ({
+      sessionId: 'completed-tool-only',
+      finalResponse: '',
+      finishReason: 'completed',
+    }));
+    const close = vi.fn(async () => {});
+    Reflect.set(runtime, 'harness', { run, close });
+    const events: DshEvent[] = [];
+
+    await runtime.runPrompt(
+      { prompt: 'Patch canvas only', sessionId: 'completed-tool-only' },
+      (event) => events.push(event),
+    );
+
+    expect(events).toEqual([{
+      type: 'run_complete',
+      sessionId: 'completed-tool-only',
+      finalResponse: '',
+      finishReason: 'completed',
+    }]);
+  });
 });

@@ -27,7 +27,7 @@ import {
 import { ChatComposer, type ChatComposerHandle } from './chat/ChatComposer';
 import { ChatMessageContent } from './chat/ChatMessageContent';
 import { NodeChip } from './chat/NodeChip';
-import type { SlashCommandOption } from './chat/SlashCommandMenu';
+import { SLASH_COMMANDS, type SlashCommandOption } from './chat/SlashCommandMenu';
 import { TurnDiffPill } from './chat/TurnDiffPill';
 import { CanvasStage } from './canvas/CanvasStage';
 import { PHASE1_DEMO_STEPS } from '@/engine/demoPatches';
@@ -41,6 +41,7 @@ import {
   type DshSessionSummary,
 } from '@/lib/dshClient';
 import { forkSessionAtTurn, type SessionBranch } from '@/lib/sessionBranching';
+import { saveBranchTranscript, seedForkedTranscript, type BranchTranscriptMap } from '@/lib/branchTranscripts';
 import {
   buildCritiqueCanvasUpdate,
   buildDeclutterCanvasUpdate,
@@ -162,6 +163,7 @@ export function WorkspaceShell() {
   const pendingManualEdits = useSceneStore((s) => s.pendingManualEdits);
   const applyCanvasUpdate = useSceneStore((s) => s.applyCanvasUpdate);
   const scrubToTurn = useSceneStore((s) => s.scrubToTurn);
+  const restoreHistory = useSceneStore((s) => s.restoreHistory);
   const selectNode = useSceneStore((s) => s.selectNode);
   const hoverNode = useSceneStore((s) => s.hoverNode);
   const focusNodes = useSceneStore((s) => s.focusNodes);
@@ -196,11 +198,11 @@ export function WorkspaceShell() {
   const [activeBranchId, setActiveBranchId] = useState<string | null>(null);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [savedSessions, setSavedSessions] = useState<DshSessionSummary[]>([]);
+  const [branchStateById, setBranchStateById] = useState<BranchTranscriptMap<ChatMessage>>({});
 
   const composerRef = useRef<ChatComposerHandle | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const sessionIdRef = useRef('');
-  const branchMessagesRef = useRef<Map<string, ChatMessage[]>>(new Map());
   const liveAbortRef = useRef<AbortController | null>(null);
   const traceAbortRef = useRef<AbortController | null>(null);
   const tracedContainerRef = useRef<HTMLDivElement | null>(null);
@@ -303,9 +305,9 @@ export function WorkspaceShell() {
   const handleNewChat = () => {
     if (isSending || isTracing) return;
     sessionIdRef.current = `session-${crypto.randomUUID().replaceAll('-', '')}`;
-    branchMessagesRef.current.clear();
     setBranches([]);
     setActiveBranchId(null);
+    setBranchStateById({});
     setSessionsOpen(false);
     setSurfaceOverride(null);
     setMessages([WELCOME_MESSAGE]);
@@ -315,7 +317,9 @@ export function WorkspaceShell() {
   const handleSelectSavedSession = (sessionId: string) => {
     if (isSending || isTracing) return;
     sessionIdRef.current = sessionId;
+    setBranches([]);
     setActiveBranchId(null);
+    setBranchStateById({});
     setSessionsOpen(false);
     setMessages([
       WELCOME_MESSAGE,
@@ -326,19 +330,6 @@ export function WorkspaceShell() {
       },
     ]);
     composerRef.current?.focus();
-  };
-
-  const handleSwitchBranch = (branchId: string) => {
-    if (isSending || isTracing) return;
-    if (sessionIdRef.current) {
-      branchMessagesRef.current.set(sessionIdRef.current, messages);
-    }
-    sessionIdRef.current = branchId;
-    setActiveBranchId(branchId);
-    const saved = branchMessagesRef.current.get(branchId);
-    if (saved) {
-      setMessages(saved);
-    }
   };
 
   const runUnlimitedSvgTrace = async (
@@ -525,13 +516,36 @@ export function WorkspaceShell() {
       sessionIdRef.current = `session-${crypto.randomUUID().replaceAll('-', '')}`;
     }
     const parentSessionId = sessionIdRef.current;
-    branchMessagesRef.current.set(parentSessionId, messages);
+    const parentMessages = messages;
+    const parentTurnIndex = activeTurnIndex;
+    const parentHistory = useSceneStore.getState().history;
     setForkingTurn(turnIndex);
 
     try {
       const forked = await forkSessionAtTurn({ parentSessionId, turnIndex });
+      const confirmation: ChatMessage = {
+        id: `a-fork-${Date.now()}`,
+        role: 'ai',
+        text: `Branched "${forked.branch.label}" (${forked.source === 'dsh' ? 'persisted in dsh' : 'local standby'}) from Turn ${turnIndex}. Prompts now continue on this branch.`,
+        turnIndex,
+      };
+      const forkedMessages = seedForkedTranscript(parentMessages, turnIndex, confirmation);
+      const forkedHistory = parentHistory.slice(0, turnIndex + 1);
+
+      setBranchStateById((prev) => {
+        const withParent = saveBranchTranscript(prev, parentSessionId, {
+          messages: parentMessages,
+          turnIndex: parentTurnIndex,
+          history: parentHistory,
+        });
+        return saveBranchTranscript(withParent, forked.branch.id, {
+          messages: forkedMessages,
+          turnIndex,
+          history: forkedHistory,
+        });
+      });
       setSurfaceOverride(null);
-      scrubToTurn(turnIndex);
+      setMessages(forkedMessages);
       sessionIdRef.current = forked.branch.id;
       setActiveBranchId(forked.branch.id);
       setBranches((prev) => {
@@ -549,18 +563,33 @@ export function WorkspaceShell() {
               ];
         return [...rootIncluded, forked.branch];
       });
-      const forkNotice: ChatMessage = {
-        id: `a-fork-${Date.now()}`,
-        role: 'ai',
-        text: `Branched "${forked.branch.label}" (${forked.source === 'dsh' ? 'persisted in dsh' : 'local standby'}) from Turn ${turnIndex}. Prompts now continue on this branch.`,
-        turnIndex,
-      };
-      const forkedMessages = [...messages, forkNotice];
-      branchMessagesRef.current.set(forked.branch.id, forkedMessages);
-      setMessages(forkedMessages);
+      scrubToTurn(turnIndex);
       void fetchDshSessions().then(setSavedSessions);
     } finally {
       setForkingTurn(null);
+    }
+  };
+
+  const handleBranchSelect = (branch: SessionBranch) => {
+    const outgoingBranchId = sessionIdRef.current;
+    if (!outgoingBranchId || outgoingBranchId === branch.id) return;
+    const target = branchStateById[branch.id];
+    if (!target) return;
+
+    const currentHistory = useSceneStore.getState().history;
+    setBranchStateById((prev) => saveBranchTranscript(prev, outgoingBranchId, {
+      messages,
+      turnIndex: activeTurnIndex,
+      history: currentHistory,
+    }));
+    setSurfaceOverride(null);
+    setMessages(target.messages);
+    sessionIdRef.current = branch.id;
+    setActiveBranchId(branch.id);
+    if (target.history && target.history.length > 0) {
+      restoreHistory(target.history, target.turnIndex);
+    } else {
+      scrubToTurn(target.turnIndex);
     }
   };
 
@@ -975,8 +1004,8 @@ export function WorkspaceShell() {
     }
   };
 
-  const handleSlashCommand = (option: SlashCommandOption) => {
-    switch (option.id) {
+  const dispatchSlashCommand = async (id: SlashCommandOption['id']) => {
+    switch (id) {
       case 'blueprint':
         handleGroundedWorkflow('blueprint');
         break;
@@ -984,18 +1013,22 @@ export function WorkspaceShell() {
         handleGroundedWorkflow('research');
         break;
       case 'critique':
-        void handleRunSubagentPass('critique');
+        await handleRunSubagentPass('critique');
         break;
       case 'declutter':
-        void handleRunSubagentPass('declutter');
+        await handleRunSubagentPass('declutter');
         break;
       case 'parallel':
-        void handleRunSubagentPass('parallel');
+        await handleRunSubagentPass('parallel');
         break;
       case 'clear':
         handleNewChat();
         break;
     }
+  };
+
+  const handleSlashCommand = (option: SlashCommandOption) => {
+    void dispatchSlashCommand(option.id);
   };
 
   const submitPrompt = async (trimmed: string) => {
@@ -1004,28 +1037,9 @@ export function WorkspaceShell() {
 
     if (!pendingImage && trimmed.startsWith('/')) {
       const cmd = trimmed.split(/\s+/)[0]?.toLowerCase();
-      if (cmd === '/blueprint') {
-        handleGroundedWorkflow('blueprint');
-        return;
-      }
-      if (cmd === '/research') {
-        handleGroundedWorkflow('research');
-        return;
-      }
-      if (cmd === '/critique') {
-        await handleRunSubagentPass('critique');
-        return;
-      }
-      if (cmd === '/declutter') {
-        await handleRunSubagentPass('declutter');
-        return;
-      }
-      if (cmd === '/parallel') {
-        await handleRunSubagentPass('parallel');
-        return;
-      }
-      if (cmd === '/clear') {
-        handleNewChat();
+      const matched = SLASH_COMMANDS.find((item) => item.command === cmd);
+      if (matched) {
+        await dispatchSlashCommand(matched.id);
         return;
       }
     }
@@ -1400,8 +1414,8 @@ export function WorkspaceShell() {
                   <button
                     key={branch.id}
                     type="button"
-                    disabled={isSending || isTracing}
-                    onClick={() => handleSwitchBranch(branch.id)}
+                    disabled={isSending || isTracing || forkingTurn !== null}
+                    onClick={() => handleBranchSelect(branch)}
                     className="px-2 py-0.5 text-[10.5px] font-medium m3-pill transition-colors disabled:opacity-50"
                     style={
                       isActive

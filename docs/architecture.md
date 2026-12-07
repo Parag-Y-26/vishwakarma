@@ -93,9 +93,9 @@ vishwakarma/
 ├── web/                             # Next.js + React + Chocolate Truffle Material 3 UI
 │   ├── vitest.config.mts            # Vitest node test runner configuration
 │   └── src/
-│       ├── app/                     # globals.css, layout.tsx, page.tsx, api/dsh/* (incl. session/fork), api/unlimited-svg/*
-│       ├── lib/                     # dshClient.ts, dshEvents.ts, providers.ts, nodeChips.ts, inkStrokes.ts, canvasSubagents.ts, canvasSync.ts, sessionBranching.ts, unlimitedSvg*
-│       ├── server/                  # dshRuntime.ts, notifications.ts (+ unit & dsh SDK integration tests)
+│       ├── app/                     # globals.css, layout.tsx, page.tsx, api/dsh/* (incl. models, sessions, session/fork), api/unlimited-svg/*
+│       ├── lib/                     # dshClient.ts, dshEvents.ts, providers.ts, nodeChips.ts, inkStrokes.ts, canvasSubagents.ts, canvasSync.ts, sessionBranching.ts, branchTranscripts.ts, unlimitedSvg*
+│       ├── server/                  # dshRuntime.ts, notifications.ts, providerModels.ts (+ unit & dsh SDK integration tests)
 │       ├── types/                   # scene.ts (strict Zod + TS scene contracts) & scene.test.ts
 │       ├── engine/                  # pretextMeasurer.ts, layoutSolver.ts, demoPatches.ts, svgExporter.ts, surfaces/*
 │       ├── store/                   # sceneStore.ts (Zustand + immer) & sceneStore.test.ts
@@ -103,7 +103,8 @@ vishwakarma/
 │           ├── WorkspaceShell.tsx
 │           ├── TopHeaderBar.tsx
 │           ├── ProviderSettingsModal.tsx
-│           ├── chat/                # NodeChip.tsx, TurnDiffPill.tsx (turn scrub + branch fork)
+│           ├── ModelSelectMenu.tsx
+│           ├── chat/                # ChatComposer.tsx, NodeChip.tsx, TurnDiffPill.tsx (turn scrub + fork), AgentTracePanel.tsx, ChatMessageContent.tsx, SlashCommandMenu.tsx
 │           └── canvas/
 │               ├── CanvasStage.tsx
 │               ├── SvgViewport.tsx

@@ -115,3 +115,28 @@ Chronological record of major technical decisions, rationale, and implications f
   3. **Manual Canvas Edit Sync & Standalone Export (`sceneStore.ts`, `SurfaceDispatcher.tsx`, `FloatingActionBar.tsx`, `WorkspaceShell.tsx`):** Track compacted `pendingManualEdits` across Simulation sliders, Timeline milestones, and inline Node Rename/Delete controls; prepend `formatManualEditsForPrompt` on the next `handleLiveSend` prompt (clearing on completion); and delegate `handleExportSvg` to `downloadStandaloneSvg`.
   4. **Creator Mode Mounting (`cordis.yml`, `DshRuntimeManager.writeRuntimePatch`):** Mount `plugins/vishwakarma-creator/src/index.ts` alongside the core Vishwakarma plugins and add cold-start headroom (`initializeTimeoutMs: 30_000`, `DSH_HEALTH_TIMEOUT_MS: 32_000`).
 - **Why:** Reuses real `dsh` JSONL session forking and continuation end-to-end while keeping the chat log readable, exports standalone Chocolate Truffle `.svg` artifacts, and unblocks runtime Creator Mode surface templates.
+
+## ADR-015 — Live `dsh` Streaming Trace, Session Switcher, Branch Transcript Isolation & Webpack Dev Runtime
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Decision:**
+  1. **Streaming Deltas, Tool I/O, Usage & Persisted Session Switcher (`notifications.ts`, `dshEvents.ts`, `dshRuntime.ts`, `GET /api/dsh/sessions`, `AgentTracePanel.tsx`, `ChatMessageContent.tsx`, `SlashCommandMenu.tsx`):** Stream text/reasoning deltas, compact tool input/output previews, and token usage to Tethered Chat; render Markdown + inline `[Node Chips]` and `/` command shortcuts; expose recent persisted `dsh` sessions for resume.
+  2. **Per-Branch Chat Transcript & Canvas History Isolation (`web/src/lib/branchTranscripts.ts`, `web/src/store/sceneStore.ts`, `WorkspaceShell.tsx`):** Snapshot `{ messages, turnIndex, history }` per branch ID when forking or switching branches (`saveBranchTranscript`, `seedForkedTranscript`, `restoreHistory`), and reset `branchStateById` when starting a new chat or resuming a saved session.
+  3. **Webpack Dev Externalization & Unified `zod` `^4.6.6` (`web/package.json`, `web/next.config.ts`, `plugins/*`):** Run Next.js dev without `--turbopack` (keeping `outputFileTracingRoot` and `turbopack.root` configured) so `link:`-ed `harness/packages/*` ESM modules externalize cleanly under Node, and align all plugin `zod` specifiers to `^4.6.6`.
+  4. **Native `ctx.sessionPersistence.list()` & `finishReason: "completed"` Handling (`web/src/server/dshRuntime.ts`):** Read persisted session snapshots through `sessionPersistenceJsonl` (`listSessions()`, filtering out `subagent` origins) instead of `readdir($DSH_HOME/sessions)` (which listed project folder names), and treat `dsh`'s `finishReason: "completed"` as a valid terminal turn outcome even when `finalResponse` is empty after a tool-only canvas patch.
+- **Why:** Prevents Turbopack from mis-bundling `link:`-ed `harness/` worker URLs into `/api/dsh` 500s, gives live visibility into `dsh` reasoning/tool execution, keeps parallel forked branches cleanly separated in both chat history and canvas turn state, and ensures persisted sessions and tool-only `dsh` turns behave reliably end-to-end.
+
+## ADR-016 — API-Fetched Model Selection Menu (`POST /api/dsh/models` & `ModelSelectMenu.tsx`)
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Decision:** Replace the raw `Model ID` text input in `ProviderSettingsModal.tsx` with `ModelSelectMenu.tsx`, backed by `POST /api/dsh/models` (`web/src/server/providerModels.ts` + `DshRuntimeManager.listModels()`). The modal automatically fetches `/models` on open, on provider preset change, on URL/key blur, and via an explicit Refresh button, reusing saved credentials from `$DSH_HOME/.credentials.yaml` when no draft API key is typed.
+- **Why:** Prevents typos in long provider model identifiers (NVIDIA NIM, OpenRouter, OpenAI, Anthropic, Custom), keeps API keys server-side without CORS failures or URL query leakage, and still allows filtering or custom model entry when a provider endpoint requires auth or returns many models.
+
+## ADR-017 — Non-Blocking Read Routes, Isolated `ChatComposer`, Parallel Research & Scene Reducer Parity
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Decision:**
+  1. **Non-Blocking Read-Only `dsh` Routes (`web/src/server/dshRuntime.ts`):** Run `getProviderStatus()`, `listSessions()`, and `listModels()` outside `this.serialize(...)` and cache `.credentials.yaml` status by `mtimeMs` so settings, session switching, and model discovery remain instant even while a prompt stream holds the harness queue.
+  2. **Isolated `ChatComposer`, Escape Handling & 3-State `dsh` Status (`ChatComposer.tsx`, `SlashCommandMenu.tsx`, `ProviderSettingsModal.tsx`, `WorkspaceShell.tsx`):** Move composer draft state into `ChatComposer` with `↑`/`↓`/`Enter`/`Esc` slash-menu navigation, add `Escape` closing to `ProviderSettingsModal` (yielding when `ModelSelectMenu` consumes `Escape`), and add `connecting`/`connected`/`standby` + `Reconnect` status tracking.
+  3. **Core Reducer, Research & SVG Throttle Alignment (`plugins/vishwakarma-canvas/src/scene.ts`, `plugins/vishwakarma-grounded/src/research.ts`, `web/src/lib/unlimitedSvgStream.ts`):** Align server-side `removeNodeFromGroups` / `updateNode` group cleanup with `sceneStore`, run `web.search` and `web.fetch` concurrently in `gatherResearchToDecision`, and scale Unlimited-SVG DOM update throttling (`150ms` -> `350ms` -> `650ms`) with payload size.
+- **Why:** Eliminates mid-stream UI stalls and keystroke re-renders across large chat transcripts while keeping server-side canvas snapshots consistent with the frontend store.

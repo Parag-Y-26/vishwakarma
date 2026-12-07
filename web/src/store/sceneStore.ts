@@ -100,6 +100,7 @@ export interface SceneStoreActions {
   ingestCordisEvent: (event: CordisStreamEvent) => ApplyCanvasUpdateResult | undefined;
   clearTelemetry: () => void;
   scrubToTurn: (turnIndex: number) => void;
+  restoreHistory: (history: readonly SceneSnapshot[], turnIndex: number) => void;
   selectNode: (nodeId: string | null, additive?: boolean) => void;
   hoverNode: (nodeId: string | null) => void;
   focusNodes: (nodeIds: string[]) => void;
@@ -791,6 +792,23 @@ export function createSceneStore(initialSurface: SurfaceType = 'graph') {
           activeTurnIndex: turnIndex,
           lastError: null,
         };
+      });
+    },
+
+    restoreHistory: (history, turnIndex) => {
+      if (history.length === 0) return;
+      const clampedTurn = Number.isInteger(turnIndex)
+        ? Math.max(0, Math.min(turnIndex, history.length - 1))
+        : history.length - 1;
+      const clonedHistory = cloneValue([...history]);
+      const target = clonedHistory[clampedTurn];
+      if (!target) return;
+
+      set({
+        snapshot: cloneValue(target),
+        history: clonedHistory,
+        activeTurnIndex: clampedTurn,
+        lastError: null,
       });
     },
 

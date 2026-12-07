@@ -5,6 +5,8 @@ const {
   configureMock,
   getProviderStatusMock,
   forkSessionMock,
+  listSessionsMock,
+  listModelsMock,
   MockDshSessionNotFoundError,
 } = vi.hoisted(() => {
   class MockNotFoundError extends Error {
@@ -18,6 +20,8 @@ const {
     configureMock: vi.fn(),
     getProviderStatusMock: vi.fn(),
     forkSessionMock: vi.fn(),
+    listSessionsMock: vi.fn(),
+    listModelsMock: vi.fn(),
     MockDshSessionNotFoundError: MockNotFoundError,
   };
 });
@@ -29,18 +33,25 @@ vi.mock('../../../server/dshRuntime', () => ({
     configure: configureMock,
     getProviderStatus: getProviderStatusMock,
     forkSession: forkSessionMock,
+    listSessions: listSessionsMock,
+    listModels: listModelsMock,
   },
 }));
 
 import { GET as getHealth } from './health/route';
+import { POST as postModels } from './models/route';
 import { GET as getProvider, POST as postProvider } from './provider/route';
 import { POST as postSessionFork } from './session/fork/route';
+import { GET as getSessions } from './sessions/route';
+import { ModelDiscoveryUpstreamError } from '../../../server/providerModels';
 
 beforeEach(() => {
   healthMock.mockReset();
   configureMock.mockReset();
   getProviderStatusMock.mockReset();
   forkSessionMock.mockReset();
+  listSessionsMock.mockReset();
+  listModelsMock.mockReset();
 });
 
 describe('/api/dsh/health and /api/dsh/provider routes', () => {
@@ -175,5 +186,68 @@ describe('/api/dsh/health and /api/dsh/provider routes', () => {
       ok: false,
       error: 'Invalid fork payload',
     });
+  });
+
+  it('lists persisted sessions via GET /api/dsh/sessions and handles failures cleanly', async () => {
+    listSessionsMock.mockResolvedValueOnce([
+      { id: 'session-newest', updatedAt: 1700000002000 },
+      { id: 'session-older', updatedAt: 1700000001000 },
+    ]);
+
+    const okResponse = await getSessions();
+    expect(okResponse.status).toBe(200);
+    await expect(okResponse.json()).resolves.toEqual({
+      sessions: [
+        { id: 'session-newest', updatedAt: 1700000002000 },
+        { id: 'session-older', updatedAt: 1700000001000 },
+      ],
+    });
+
+    listSessionsMock.mockRejectedValueOnce(new Error('Storage unavailable'));
+    const errResponse = await getSessions();
+    expect(errResponse.status).toBe(500);
+    await expect(errResponse.json()).resolves.toEqual({
+      sessions: [],
+      error: 'Storage unavailable',
+    });
+  });
+
+  it('fetches provider models via POST /api/dsh/models with 200, 400, and 502 status codes', async () => {
+    listModelsMock.mockResolvedValueOnce([
+      { id: 'meta/llama-3.3-70b-instruct', name: 'Llama 3.3 70B' },
+    ]);
+
+    const okResponse = await postModels(new Request('http://localhost/api/dsh/models', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        providerId: 'nvidia-nim',
+        baseUrl: 'https://integrate.api.nvidia.com/v1',
+      }),
+    }));
+    expect(okResponse.status).toBe(200);
+    await expect(okResponse.json()).resolves.toEqual({
+      ok: true,
+      models: [{ id: 'meta/llama-3.3-70b-instruct', name: 'Llama 3.3 70B' }],
+    });
+
+    listModelsMock.mockRejectedValueOnce(new ModelDiscoveryUpstreamError('Enter or save an API key'));
+    const upstreamErr = await postModels(new Request('http://localhost/api/dsh/models', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ providerId: 'openai', baseUrl: 'https://api.openai.com/v1' }),
+    }));
+    expect(upstreamErr.status).toBe(502);
+    await expect(upstreamErr.json()).resolves.toEqual({
+      ok: false,
+      models: [],
+      error: 'Enter or save an API key',
+    });
+
+    const badJson = await postModels(new Request('http://localhost/api/dsh/models', {
+      method: 'POST',
+      body: 'not-json',
+    }));
+    expect(badJson.status).toBe(400);
   });
 });

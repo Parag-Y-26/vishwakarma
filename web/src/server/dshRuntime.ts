@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials';
@@ -19,6 +19,12 @@ import {
 import { DshRunRequestSchema, type DshEvent } from '../lib/dshEvents';
 import { ForkSessionRequestSchema, type SessionBranch } from '../lib/sessionBranching';
 import { projectNotification } from './notifications';
+import {
+  assertSecureEndpoint,
+  discoverProviderModels,
+  ModelDiscoveryRequestSchema,
+  type DiscoveredProviderModel,
+} from './providerModels';
 
 const PROJECT_ROOT = process.env.VISHWAKARMA_ROOT
   ?? (basename(process.cwd()) === 'web' ? resolve(process.cwd(), '..') : process.cwd());
@@ -54,14 +60,6 @@ function isEnoent(error: unknown): boolean {
 function publicError(error: unknown): string {
   const message = error instanceof Error ? error.message : 'Unknown dsh failure';
   return message.slice(0, 500);
-}
-
-function assertSecureEndpoint(config: EndpointProviderConfig): void {
-  const endpoint = new URL(config.baseUrl);
-  const local = ['localhost', '127.0.0.1', '::1'].includes(endpoint.hostname);
-  if (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && local)) {
-    throw new Error('Remote provider endpoints must use HTTPS; HTTP is allowed only on localhost.');
-  }
 }
 
 async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
@@ -134,6 +132,27 @@ export class DshRuntimeManager {
     return this.preferences;
   }
 
+  private async withCredentialContext<T>(
+    operation: (ctx: Context) => Promise<T>,
+  ): Promise<T | undefined> {
+    const ctx = new Context();
+    const fiber = ctx.plugin(LocalCredentialProvider, {
+      path: CREDENTIALS_PATH,
+      watch: false,
+    });
+    try {
+      await fiber;
+      return await operation(ctx);
+    } catch (error) {
+      if (!isEnoent(error)) {
+        console.warn('[dshRuntime] Failed to inspect credentials:', publicError(error));
+      }
+      return undefined;
+    } finally {
+      await fiber.dispose().catch(() => undefined);
+    }
+  }
+
   private async readConfiguredProviders(): Promise<Record<ProviderId, boolean>> {
     const fileMtime = await stat(CREDENTIALS_PATH)
       .then((info) => info.mtimeMs)
@@ -150,26 +169,24 @@ export class DshRuntimeManager {
       anthropic: false,
       custom: false,
     };
-    const ctx = new Context();
-    const fiber = ctx.plugin(LocalCredentialProvider, {
-      path: CREDENTIALS_PATH,
-      watch: false,
-    });
-    try {
-      await fiber;
+    const loaded = await this.withCredentialContext(async (ctx) => {
       for (const preset of PROVIDER_PRESETS) {
         const raw = await resolveCredentialRef(ctx, credentialRef(CREDENTIAL_REFS[preset.id])).catch(() => undefined);
         status[preset.id] = typeof raw === 'string' && raw.trim().length > 0;
       }
+      return true;
+    });
+    if (loaded) {
       this.credentialsCache = { mtimeMs: fileMtime, status: { ...status } };
-    } catch (error) {
-      if (!isEnoent(error)) {
-        console.warn('[dshRuntime] Failed to inspect credentials:', publicError(error));
-      }
-    } finally {
-      await fiber.dispose().catch(() => undefined);
     }
     return status;
+  }
+
+  private async readSavedApiKey(providerId: ProviderId): Promise<string | undefined> {
+    return this.withCredentialContext(async (ctx) => {
+      const raw = await resolveCredentialRef(ctx, credentialRef(CREDENTIAL_REFS[providerId])).catch(() => undefined);
+      return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : undefined;
+    });
   }
 
   private async writeRuntimePatch(config: ProviderPreferences): Promise<void> {
@@ -305,28 +322,48 @@ export class DshRuntimeManager {
   /** Read-only session listing runs outside the harness queue so UI stays responsive mid-stream. */
   async listSessions(): Promise<DshPersistedSessionSummary[]> {
     const sessionsRoot = join(DSH_HOME, 'sessions');
+    const rootInfo = await stat(sessionsRoot).catch(() => null);
+    if (!rootInfo?.isDirectory()) return [];
+
     try {
-      const entries = await readdir(sessionsRoot, { withFileTypes: true });
-      const settled = await Promise.all(
-        entries
-          .filter((entry) => !entry.name.startsWith('.'))
-          .map(async (entry) => {
-            const id = entry.name.replace(/\.(jsonl|zst|json)(\.zst)?$/i, '');
-            if (!id) return null;
-            const info = await stat(join(sessionsRoot, entry.name)).catch(() => null);
-            return info ? { id, updatedAt: Math.round(info.mtimeMs) } : null;
-          }),
-      );
-      return settled
-        .filter((item): item is DshPersistedSessionSummary => item !== null)
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .slice(0, 25);
+      return await this.withPersistedSessionData(async (ctx) => {
+        const snapshots = await ctx.sessionPersistence.list();
+        const summaries: DshPersistedSessionSummary[] = [];
+        for (const snapshot of snapshots) {
+          if (snapshot.header.origin === 'subagent') continue;
+          const artifactPath = snapshot.location?.path;
+          const artifactStat = artifactPath
+            ? await stat(artifactPath).catch(() => null)
+            : null;
+          const updatedAt = artifactStat
+            ? Math.round(artifactStat.mtimeMs)
+            : Math.round(snapshot.header.createdAt);
+          summaries.push({ id: snapshot.header.id, updatedAt });
+        }
+        return summaries
+          .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+          .slice(0, 25);
+      });
     } catch (error) {
       if (!isEnoent(error)) {
         console.warn('[dshRuntime] Failed to list sessions:', publicError(error));
       }
       return [];
     }
+  }
+
+  async listModels(input: unknown, signal?: AbortSignal): Promise<DiscoveredProviderModel[]> {
+    const request = ModelDiscoveryRequestSchema.parse(input);
+    assertSecureEndpoint(request.baseUrl);
+    const apiKey = request.apiKey && request.apiKey.length > 0
+      ? request.apiKey
+      : await this.readSavedApiKey(request.providerId);
+    return discoverProviderModels({
+      providerId: request.providerId,
+      baseUrl: request.baseUrl,
+      apiKey,
+      signal,
+    });
   }
 
   /** Read-only provider status runs outside the harness queue so settings open instantly mid-stream. */
@@ -367,7 +404,7 @@ export class DshRuntimeManager {
   }> {
     return this.serialize(async () => {
       const config = ProviderConfigSchema.parse(input);
-      assertSecureEndpoint(config);
+      assertSecureEndpoint(config.baseUrl);
       await mkdir(DSH_HOME, { recursive: true });
       const ctx = new Context();
       const fiber = ctx.plugin(LocalCredentialProvider, {
@@ -450,6 +487,7 @@ export class DshRuntimeManager {
         const failedFinish =
           result.finishReason === 'error' ||
           (!trimmedResponse &&
+            result.finishReason !== 'completed' &&
             result.finishReason !== 'stop' &&
             result.finishReason !== 'tool-calls');
         if (failedFinish) {

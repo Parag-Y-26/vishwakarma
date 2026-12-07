@@ -41,20 +41,25 @@ Vishwakarma V1 intentionally uses **no external SQL/NoSQL database**. Canonical 
 ### 3.1 Frontend ↔ `dsh` Next.js Server Bridge (`web/src/lib/dshClient.ts`, `web/src/app/api/dsh/*`)
 - **Base URL:** `process.env.NEXT_PUBLIC_DSH_URL ?? '/api/dsh'`
 - **`GET /api/dsh/health`** (`checkDshHealth()`):
-  - Timeout: `AbortSignal.timeout(22_000)` (accommodating `DeepSeekHarness` `initializeTimeoutMs: 20_000` cold start).
-  - Response: HTTP `2xx` maps to `{ connected: true, endpoint: '/api/dsh' }`; any failure or timeout degrades safely to `{ connected: false, endpoint, error? }`.
-- **`POST /api/dsh/provider`** (`syncProviderToDsh(config)`):
-  - Body: `{ providerId, baseUrl, apiKey, modelId }`, validated via `ProviderConfigSchema` + `assertSecureEndpoint` (HTTPS required for remote hosts; HTTP allowed only on `localhost`/`127.0.0.1`/`::1`).
-  - Persists credentials to `$DSH_HOME/.credentials.yaml`, stores non-secret preferences in `$DSH_HOME/provider.json`, resets the cached harness subprocess, and returns `{ synced: true, preferences }` (or `400` `{ synced: false, error }`).
+  - Timeout: `AbortSignal.timeout(32_000)` (accommodating `DeepSeekHarness` `initializeTimeoutMs: 30_000` cold start).
+  - Response: HTTP `2xx` maps to `{ connected: true, endpoint: '/api/dsh', providerId?, hasApiKey? }`; any failure or timeout degrades safely to `{ connected: false, endpoint, error? }`.
+- **`GET /api/dsh/provider`** (`fetchDshProviderStatus()`) & **`POST /api/dsh/provider`** (`syncProviderToDsh(config)`):
+  - `GET` runs outside `DshRuntimeManager`'s serialized harness queue (backed by mtime-cached `.credentials.yaml` inspection) and returns `{ preferences, configuredProviders, hasActiveApiKey }` without exposing secret keys.
+  - `POST` accepts `{ providerId, baseUrl, apiKey, modelId }`, validated via `ProviderConfigSchema` + `assertSecureEndpoint` (HTTPS required for remote hosts; HTTP allowed only on `localhost`/`127.0.0.1`/`::1`), persists credentials to `$DSH_HOME/.credentials.yaml`, stores non-secret preferences in `$DSH_HOME/provider.json`, resets the cached harness subprocess, and returns `{ synced: true, preferences, configuredProviders, hasActiveApiKey }` (or `400` `{ synced: false, error }`).
+- **`POST /api/dsh/models`** (`fetchDshModels()`):
+  - Accepts `{ providerId, baseUrl, apiKey? }` (never leaks keys in URL query strings), validates endpoints via `assertSecureEndpoint`, uses either the draft `apiKey` or the saved credential from `$DSH_HOME/.credentials.yaml` (`readSavedApiKey`), queries `${baseUrl}/models` (`providerModels.ts`) with protocol-appropriate headers (`x-api-key` + `anthropic-version` for Anthropic, `Authorization: Bearer` for OpenAI-compatible providers, 10s timeout, 4 MiB limit), and returns `{ ok, models, error? }` for `ModelSelectMenu.tsx`.
+- **`GET /api/dsh/sessions`** (`fetchDshSessions()`):
+  - Runs outside the serialized harness queue, reading persisted session snapshots via `DshRuntimeManager.listSessions()` (`ctx.sessionPersistence.list()`, filtering out `subagent` origins) and returns up to 25 `{ id, updatedAt }` summaries sorted newest-first for the Tethered Chat session switcher.
 - **`POST /api/dsh/run`** (`streamDshPrompt({ prompt, sessionId }, signal)`):
-  - Streams `DshEvent` SSE frames (`assistant_message`, `tool_start`, `tool_end`, `subagent_spawn`, `subagent_done`, `deliverable_patch`, `run_complete`, `run_error`), supporting CRLF/LF SSE framing in `dshClient.ts`.
+  - Streams `DshEvent` SSE frames (`assistant_delta`, `assistant_message`, `reasoning_delta`, `reasoning_message`, `tool_start`, `tool_end`, `subagent_spawn`, `subagent_done`, `deliverable_patch`, `usage`, `run_complete`, `run_error`), supporting CRLF/LF SSE framing in `dshClient.ts`.
   - Propagates both browser `AbortSignal` (`request.signal`) and stream `cancel()` to `DshRuntimeManager.runPrompt(..., signal)`, closing and discarding the active `DeepSeekHarness` subprocess cleanly.
 
 ### 3.2 Streaming & Telemetry Channel (`web/src/server/dshRuntime.ts`, `web/src/server/notifications.ts`)
-- `DshRuntimeManager` launches `DeepSeekHarness` (`profile: 'sdk'`) with a generated `$DSH_HOME/vishwakarma.cordis.yml` inserting all five Vishwakarma plugins (`vishwakarma-providers`, `vishwakarma-canvas`, `vishwakarma-context`, `vishwakarma-surfaces`, `vishwakarma-unlimited-svg`).
-- `projectNotification()` translates SDK notifications (`subagent.started`, `subagent.finished`, `session.event` for `tool/call`, `tool/result`, `canvas/updated`, `assistant/message`) into `DshEvent` records validated by `DshEventSchema` (`web/src/lib/dshEvents.ts`).
+- `DshRuntimeManager` launches `DeepSeekHarness` (`profile: 'sdk'`) with a generated `$DSH_HOME/vishwakarma.cordis.yml` inserting Vishwakarma plugins (`vishwakarma-providers`, `vishwakarma-canvas`, `vishwakarma-context`, `vishwakarma-surfaces`, `vishwakarma-subagents`, `vishwakarma-grounded`, `vishwakarma-creator`, `vishwakarma-unlimited-svg`).
+- `projectNotification()` translates SDK notifications (`subagent.started`, `subagent.finished`, `session.event` for text/reasoning deltas, `usage`, `tool/call` with input preview, `tool/result` with output/error, `canvas/updated`, `assistant/message`, and error notifications) into `DshEvent` records validated by `DshEventSchema` (`web/src/lib/dshEvents.ts`).
+- `WorkspaceShell.tsx` renders live streaming traces via `AgentTracePanel.tsx`, Markdown + inline `[Node Chips]` via `ChatMessageContent.tsx`, isolated draft/keyboard `/` shortcut input via `ChatComposer.tsx` + `SlashCommandMenu.tsx`, 3-state `dshStatus` (`connecting` / `connected` / `standby` + `Reconnect`), and per-branch chat transcript + canvas history isolation via `web/src/lib/branchTranscripts.ts`.
 - `sceneStore.ingestCordisEvent()` updates live canvas telemetry (`activeTool`, `activeSubagents`), returns `ApplyCanvasUpdateResult` (`diffSummary`) for `TurnDiffPill` rendering in `WorkspaceShell.tsx`, and `clearTelemetry()` resets transient indicators when runs finish or abort.
-- **Bidirectional Canvas-to-`dsh` Sync (`rules.md` §6, Phase 3+):** Manual canvas interactions (node edits, simulation slider changes, timeline milestone toggles) will synchronize back to `dsh` session context in Phase 3–4.
+- **Bidirectional Canvas-to-`dsh` Sync (`rules.md` §6, Phase 3–4):** Manual canvas interactions (node edits, simulation slider changes, timeline milestone toggles) synchronize back to `dsh` via `formatManualEditsForPrompt` on the next prompt.
 
 ### 3.3 `update_canvas` Tool Contract (`plugins/vishwakarma-canvas/src/index.ts`, `tool.ts`, `tool-parameters.ts`)
 - **Implemented Phase 2 Contract:**

@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   checkDshHealth,
+  fetchDshModels,
   fetchDshProviderStatus,
+  fetchDshSessions,
   streamDshPrompt,
   syncProviderToDsh,
 } from './dshClient';
@@ -129,5 +131,54 @@ describe('dshClient', () => {
       }
     };
     await expect(drain()).rejects.toThrow('dsh prompt failed (500): broken');
+  });
+
+  it('fetches persisted session summaries and degrades to [] on errors or bad payloads', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ sessions: [{ id: 'session-abc', updatedAt: 1700000000000 }] }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+    await expect(fetchDshSessions()).resolves.toEqual([
+      { id: 'session-abc', updatedAt: 1700000000000 },
+    ]);
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('fail', { status: 500 })));
+    await expect(fetchDshSessions()).resolves.toEqual([]);
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ sessions: [{ id: '', updatedAt: 'bad' }] }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+    await expect(fetchDshSessions()).resolves.toEqual([]);
+  });
+
+  it('fetches discovered models via POST /api/dsh/models and handles errors cleanly', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({
+        ok: true,
+        models: [{ id: 'anthropic/claude-3.7-sonnet', name: 'Claude 3.7 Sonnet', contextWindow: 200000 }],
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+    await expect(fetchDshModels({
+      providerId: 'openrouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+    })).resolves.toEqual({
+      ok: true,
+      models: [{ id: 'anthropic/claude-3.7-sonnet', name: 'Claude 3.7 Sonnet', contextWindow: 200000 }],
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ ok: false, models: [], error: 'Enter or save an API key' }),
+      { status: 502, headers: { 'content-type': 'application/json' } },
+    )));
+    await expect(fetchDshModels({
+      providerId: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+    })).resolves.toEqual({
+      ok: false,
+      models: [],
+      error: 'Enter or save an API key',
+    });
   });
 });

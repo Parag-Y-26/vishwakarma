@@ -63,6 +63,32 @@ export interface DshSessionSummary {
   updatedAt: number;
 }
 
+const DshModelSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  contextWindow: z.number().int().positive().optional(),
+  maxTokens: z.number().int().positive().optional(),
+});
+
+const DshModelsResponseSchema = z.object({
+  ok: z.boolean(),
+  models: z.array(DshModelSchema),
+  error: z.string().optional(),
+});
+
+export interface DshDiscoveredModel {
+  id: string;
+  name: string;
+  contextWindow?: number;
+  maxTokens?: number;
+}
+
+export interface DshModelsResult {
+  ok: boolean;
+  models: DshDiscoveredModel[];
+  error?: string;
+}
+
 const DSH_HEALTH_TIMEOUT_MS = 32_000;
 
 export async function checkDshHealth(): Promise<DshHealthStatus> {
@@ -105,6 +131,42 @@ export async function fetchDshSessions(): Promise<DshSessionSummary[]> {
     return parsed.success ? parsed.data.sessions : [];
   } catch {
     return [];
+  }
+}
+
+export async function fetchDshModels(
+  input: { providerId: ProviderId; baseUrl: string; apiKey?: string },
+  signal?: AbortSignal,
+): Promise<DshModelsResult> {
+  try {
+    const res = await fetch(`${DSH_API_BASE}/models`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({
+        providerId: input.providerId,
+        baseUrl: input.baseUrl.trim(),
+        ...(input.apiKey?.trim() ? { apiKey: input.apiKey.trim() } : {}),
+      }),
+    });
+    const parsed = DshModelsResponseSchema.safeParse(await res.json().catch(() => null));
+    if (!parsed.success) {
+      return {
+        ok: false,
+        models: [],
+        error: `Model fetch failed (HTTP ${res.status})`,
+      };
+    }
+    return parsed.data;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw error;
+    }
+    return {
+      ok: false,
+      models: [],
+      error: error instanceof Error ? error.message : 'Unable to reach /api/dsh/models',
+    };
   }
 }
 
