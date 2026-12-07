@@ -1,8 +1,15 @@
 'use client';
 
-import type { KeyboardEvent, MouseEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { motion } from 'motion/react';
 import { measureTextBlock } from '@/engine/pretextMeasurer';
+import {
+  BUILTIN_STICKERS,
+  getExplicitVisualHeight,
+  inferStickerFromNode,
+  isSafeImageUrl,
+  sanitizeInlineSvg,
+} from '@/lib/nodeVisuals';
 import type {
   MeasuredLine,
   MeasuredText,
@@ -165,9 +172,20 @@ export function SvgNodeCard({
   const titleLines = resolveTitleLines(node, measured);
   const subtitleLines = resolveSubtitleLines(node, measured);
 
-  const titleStartY = PADDING_Y + lineHeight / 2 + TITLE_FONT_SIZE * 0.35;
+  const visualHeaderHeight = getExplicitVisualHeight(node.visual);
+  const inferredSticker = !node.visual ? inferStickerFromNode(node) : null;
+  const clipId = `vk-node-media-${node.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  const shimmerId = `vk-node-shimmer-${node.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  const imageUrl = node.visual?.type === 'image' ? node.visual.url : null;
+  const [imageLoadState, setImageLoadState] = useState<'loading' | 'loaded' | 'error'>('loading');
+
+  useEffect(() => {
+    setImageLoadState('loading');
+  }, [imageUrl]);
+
+  const titleStartY = visualHeaderHeight + PADDING_Y + lineHeight / 2 + TITLE_FONT_SIZE * 0.35;
   const titleBlockHeight = Math.max(1, titleLines.length) * lineHeight;
-  const subtitleTop = PADDING_Y + titleBlockHeight + SUBTITLE_GAP;
+  const subtitleTop = visualHeaderHeight + PADDING_Y + titleBlockHeight + SUBTITLE_GAP;
   const subtitleStartY = subtitleTop + subtitleLineHeight / 2 + SUBTITLE_FONT_SIZE * 0.35;
 
   const kindPill = resolveKindPill(node.kind, width);
@@ -269,6 +287,174 @@ export function SvgNodeCard({
         stroke={borderColor}
         strokeWidth={borderWidth}
       />
+
+      {/* Explicit visual header: AI shimmer placeholder, internet photo, vector sticker, or custom SVG */}
+      {node.visual && visualHeaderHeight > 0 && (() => {
+        const mediaW = Math.max(24, width - 2);
+        const mediaH = visualHeaderHeight - 2;
+
+        const renderShimmerPlaceholder = (statusText: string) => (
+          <g pointerEvents="none" data-node-visual="loading">
+            <defs>
+              <clipPath id={`${clipId}-shimmer`}>
+                <rect x={1} y={1} width={mediaW} height={mediaH} rx={CARD_RADIUS - 1} />
+              </clipPath>
+              <linearGradient id={shimmerId} x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#FDFBD4" stopOpacity="0.1" />
+                <stop offset="50%" stopColor="#C05800" stopOpacity="0.18" />
+                <stop offset="100%" stopColor="#FDFBD4" stopOpacity="0.1" />
+              </linearGradient>
+            </defs>
+            <rect x={1} y={1} width={mediaW} height={mediaH} rx={CARD_RADIUS - 1} fill="#F9F4D8" />
+            <g clipPath={`url(#${clipId}-shimmer)`}>
+              <motion.rect
+                x={-mediaW}
+                y={1}
+                width={mediaW}
+                height={mediaH}
+                fill={`url(#${shimmerId})`}
+                animate={{ x: [-mediaW, mediaW * 1.4] }}
+                transition={{ duration: 1.45, repeat: Infinity, ease: 'easeInOut' }}
+              />
+            </g>
+            {/* Pulsing AI sparkle icon */}
+            <motion.path
+              d={`M ${width / 2} ${mediaH / 2 - 16} L ${width / 2 + 3.5} ${mediaH / 2 - 7.5} L ${width / 2 + 12} ${mediaH / 2 - 4} L ${width / 2 + 3.5} ${mediaH / 2 - 0.5} L ${width / 2} ${mediaH / 2 + 8} L ${width / 2 - 3.5} ${mediaH / 2 - 0.5} L ${width / 2 - 12} ${mediaH / 2 - 4} L ${width / 2 - 3.5} ${mediaH / 2 - 7.5} Z`}
+              fill="#C05800"
+              animate={{ opacity: [0.35, 0.9, 0.35] }}
+              transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
+            />
+            <text
+              x={width / 2}
+              y={mediaH / 2 + 23}
+              textAnchor="middle"
+              fontSize={9.5}
+              fontWeight={500}
+              fontFamily={MONO_FONT_STACK}
+              fill="#713600"
+              fillOpacity={0.8}
+            >
+              {statusText}
+            </text>
+            <line x1={1} y1={visualHeaderHeight} x2={width - 1} y2={visualHeaderHeight} stroke="#713600" strokeOpacity={0.16} strokeWidth={1} />
+          </g>
+        );
+
+        if (node.visual.type === 'loading') {
+          return renderShimmerPlaceholder(node.visual.label || 'Generating visual…');
+        }
+
+        if (node.visual.type === 'image' && isSafeImageUrl(node.visual.url)) {
+          if (imageLoadState === 'error') {
+            const fallbackSticker = inferStickerFromNode(node);
+            if (fallbackSticker) {
+              return (
+                <g pointerEvents="none" data-node-visual="sticker-fallback">
+                  <rect x={1} y={1} width={mediaW} height={mediaH} rx={CARD_RADIUS - 1} fill="#FDFBD4" fillOpacity={0.65} />
+                  <svg
+                    x={Math.max(8, (width - 88) / 2)}
+                    y={Math.max(8, (mediaH - 52) / 2)}
+                    width={88}
+                    height={52}
+                    viewBox={fallbackSticker.viewBox}
+                    dangerouslySetInnerHTML={{ __html: fallbackSticker.markup }}
+                  />
+                  <line x1={1} y1={visualHeaderHeight} x2={width - 1} y2={visualHeaderHeight} stroke="#713600" strokeOpacity={0.16} strokeWidth={1} />
+                </g>
+              );
+            }
+            return null;
+          }
+
+          return (
+            <g pointerEvents="none" data-node-visual="image">
+              <defs>
+                <clipPath id={clipId}>
+                  <rect x={1} y={1} width={mediaW} height={mediaH} rx={CARD_RADIUS - 1} />
+                </clipPath>
+              </defs>
+              {imageLoadState !== 'loaded' && renderShimmerPlaceholder('Loading visual…')}
+              <motion.image
+                href={node.visual.url}
+                x={1}
+                y={1}
+                width={mediaW}
+                height={mediaH}
+                preserveAspectRatio="xMidYMid slice"
+                clipPath={`url(#${clipId})`}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: imageLoadState === 'loaded' ? 1 : 0 }}
+                transition={{ duration: 0.35, ease: 'easeOut' }}
+                onLoad={() => setImageLoadState('loaded')}
+                onError={() => setImageLoadState('error')}
+              />
+              <line x1={1} y1={visualHeaderHeight} x2={width - 1} y2={visualHeaderHeight} stroke="#713600" strokeOpacity={0.18} strokeWidth={1} />
+            </g>
+          );
+        }
+        if (node.visual.type === 'sticker') {
+          const sticker = BUILTIN_STICKERS[node.visual.stickerId] ?? inferStickerFromNode(node);
+          if (!sticker) return null;
+          return (
+            <g pointerEvents="none" data-node-visual="sticker">
+              <rect x={1} y={1} width={mediaW} height={mediaH} rx={CARD_RADIUS - 1} fill="#FDFBD4" fillOpacity={0.65} />
+              <svg
+                x={Math.max(8, (width - 76) / 2)}
+                y={4}
+                width={76}
+                height={44}
+                viewBox={sticker.viewBox}
+                dangerouslySetInnerHTML={{ __html: sticker.markup }}
+              />
+              <line x1={1} y1={visualHeaderHeight} x2={width - 1} y2={visualHeaderHeight} stroke="#713600" strokeOpacity={0.15} strokeWidth={1} />
+            </g>
+          );
+        }
+        if (node.visual.type === 'svg') {
+          const safeMarkup = sanitizeInlineSvg(node.visual.svg);
+          if (!safeMarkup) return null;
+          return (
+            <g pointerEvents="none" data-node-visual="svg">
+              <rect x={1} y={1} width={mediaW} height={mediaH} rx={CARD_RADIUS - 1} fill="#FDFBD4" fillOpacity={0.65} />
+              <svg
+                x={Math.max(8, (width - 80) / 2)}
+                y={4}
+                width={80}
+                height={44}
+                viewBox={node.visual.viewBox || '0 0 80 48'}
+                dangerouslySetInnerHTML={{ __html: safeMarkup }}
+              />
+              <line x1={1} y1={visualHeaderHeight} x2={width - 1} y2={visualHeaderHeight} stroke="#713600" strokeOpacity={0.15} strokeWidth={1} />
+            </g>
+          );
+        }
+        return null;
+      })()}
+
+      {/* Auto-inferred compact pure-SVG sticker badge straddling top-right border (zero text overlap) */}
+      {!node.visual && inferredSticker && width >= 120 && (
+        <g pointerEvents="none" data-node-visual="auto-sticker">
+          <rect
+            x={width - 52}
+            y={-11}
+            width={34}
+            height={20}
+            rx={10}
+            fill="#FDFBD4"
+            stroke={isEmphasized ? '#C05800' : '#713600'}
+            strokeOpacity={0.45}
+            strokeWidth={1}
+          />
+          <svg
+            x={width - 50}
+            y={-10}
+            width={30}
+            height={18}
+            viewBox={inferredSticker.viewBox}
+            dangerouslySetInnerHTML={{ __html: inferredSticker.markup }}
+          />
+        </g>
+      )}
 
       {/* Optional node.kind monospace micro-tag straddling top-left border */}
       {showKindTag && (

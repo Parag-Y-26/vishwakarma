@@ -6,7 +6,8 @@ import { z } from 'zod';
  * hot-mount custom pure-SVG surface templates at runtime with strict safety validation.
  */
 
-const UNSAFE_SVG_PATTERN = /<\s*(script|foreignObject|iframe)\b|\son[a-z]+\s*=|javascript:/i;
+const UNSAFE_SVG_PATTERN =
+  /<\s*(script|foreignObject|iframe|object|embed|style|animate|animateTransform|set|use|a|image|feImage|link|meta)\b|(?:[\s/]|^)on[a-z]+\s*=|javascript:|vbscript:|data:|(?:xlink:)?href\s*=|@import/i;
 
 export const CustomSurfaceDefinitionSchema = z.object({
   id: z
@@ -58,9 +59,19 @@ export function createCustomSurfaceRegistry(): CreatorRegistry {
 
 export const name = 'vishwakarma-creator';
 
+interface CreatorToolRegistry {
+  register(tool: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+    execute: (args: unknown) => Promise<string> | string;
+  }): () => void;
+}
+
 export function apply(ctx: {
   effect?: (fn: () => () => void) => void;
   on?: (event: string, listener: (...args: unknown[]) => unknown) => () => void;
+  tools?: CreatorToolRegistry;
 }) {
   const registry = createCustomSurfaceRegistry();
 
@@ -73,10 +84,45 @@ export function apply(ctx: {
     });
     const disposeList = ctx.on?.('creator/list-surfaces', () => registry.list());
 
+    const disposeRegisterTool = ctx.tools?.register({
+      name: 'register_custom_surface',
+      description:
+        'Define and hot-register a validated pure-SVG custom visual surface template at runtime (Creator Mode). Blocks scripts, foreignObject, iframes, and inline event handlers.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          id: { type: 'string', description: 'Lowercase kebab-case surface ID (3-32 chars).' },
+          title: { type: 'string', description: 'Human-readable surface title.' },
+          description: { type: 'string', description: 'What this custom surface renders.' },
+          layoutEngine: { type: 'string', enum: ['elk', 'force', 'grid'] },
+          triggerKeywords: { type: 'array', items: { type: 'string' }, minItems: 1 },
+          accentColor: { type: 'string', enum: ['#38240D', '#713600', '#C05800'] },
+          svgTemplate: { type: 'string', description: 'Valid sanitized <svg>...</svg> template markup.' },
+        },
+        required: ['id', 'title', 'description', 'triggerKeywords', 'svgTemplate'],
+      },
+      execute(args: unknown) {
+        const registered = registry.register(args);
+        return JSON.stringify({ ok: true, surface: registered });
+      },
+    });
+
+    const disposeListTool = ctx.tools?.register({
+      name: 'list_custom_surfaces',
+      description: 'List all custom pure-SVG surfaces registered in Creator Mode for this session.',
+      parameters: { type: 'object', additionalProperties: false, properties: {} },
+      execute() {
+        return JSON.stringify({ surfaces: registry.list() });
+      },
+    });
+
     return () => {
       disposeRegister?.();
       disposeUnregister?.();
       disposeList?.();
+      disposeRegisterTool?.();
+      disposeListTool?.();
     };
   });
 

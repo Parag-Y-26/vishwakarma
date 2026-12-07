@@ -105,6 +105,7 @@ function updateNode(snapshot: SceneSnapshot, id: string, changes: SceneNodeChang
   if (changes.subtitle !== undefined) node.subtitle = changes.subtitle;
   if (changes.kind !== undefined) node.kind = changes.kind;
   if (changes.status !== undefined) node.status = changes.status;
+  if (changes.visual !== undefined) node.visual = clone(changes.visual);
   if (changes.meta !== undefined) node.meta = clone(changes.meta);
   if (changes.groupId !== undefined && changes.groupId !== node.groupId) {
     removeNodeFromGroups(snapshot, id, changes.groupId);
@@ -270,6 +271,65 @@ function boundedLabel(value: string): string {
   return value.length <= 80 ? value : `${value.slice(0, 79)}…`;
 }
 
+export interface SceneSpatialHealth {
+  orphanGroupIds?: string[];
+  parallelEdgePairs?: number;
+  crowdedHubs?: string[];
+  ungroupedCount?: number;
+}
+
+/**
+ * Computes lightweight spatial overlap & crowding diagnostics from the canonical Scene Graph
+ * so the agent understands layout risks (orphan groupIds, parallel edge pills, crowded hubs).
+ */
+export function analyzeSceneSpatialHealth(snapshot: SceneSnapshot): SceneSpatialHealth | undefined {
+  const validGroupIds = new Set(Object.keys(snapshot.groups));
+  const orphanGroupIds = new Set<string>();
+  let ungroupedCount = 0;
+
+  for (const nodeId of snapshot.nodeOrder) {
+    const node = snapshot.nodes[nodeId];
+    if (!node) continue;
+    if (node.groupId && !validGroupIds.has(node.groupId)) {
+      orphanGroupIds.add(node.groupId);
+    }
+    if (!node.groupId || !validGroupIds.has(node.groupId)) {
+      ungroupedCount += 1;
+    }
+  }
+
+  const pairCounts = new Map<string, number>();
+  const degree = new Map<string, number>();
+  for (const edgeId of snapshot.edgeOrder) {
+    const edge = snapshot.edges[edgeId];
+    if (!edge) continue;
+    const key = [edge.source, edge.target].sort().join('::');
+    pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
+    degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1);
+    degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1);
+  }
+
+  let parallelEdgePairs = 0;
+  for (const count of pairCounts.values()) {
+    if (count > 1) parallelEdgePairs += 1;
+  }
+
+  const crowdedHubs = Array.from(degree.entries())
+    .filter(([, count]) => count >= 5)
+    .map(([id]) => id)
+    .slice(0, 4);
+
+  const health: SceneSpatialHealth = {};
+  if (orphanGroupIds.size > 0) health.orphanGroupIds = Array.from(orphanGroupIds).slice(0, 4);
+  if (parallelEdgePairs > 0) health.parallelEdgePairs = parallelEdgePairs;
+  if (crowdedHubs.length > 0) health.crowdedHubs = crowdedHubs;
+  if (snapshot.nodeOrder.length >= 12 && ungroupedCount >= 8) {
+    health.ungroupedCount = ungroupedCount;
+  }
+
+  return Object.keys(health).length > 0 ? health : undefined;
+}
+
 /**
  * Render bounded canonical Scene Graph JSON for the next model request.
  * Prioritizes focused nodes and their 1-hop neighbors when truncating under `maxChars`,
@@ -293,6 +353,7 @@ export function renderCanonicalSceneSummary(snapshot: SceneSnapshot, maxChars = 
     ...snapshot.nodeOrder.filter((id) => !focusedSet.has(id) && !neighborSet.has(id)),
   ];
 
+  const spatialHealth = analyzeSceneSpatialHealth(snapshot);
   const summary = {
     s: snapshot.activeSurface,
     n: prioritizedNodeIds.flatMap((id) => {
@@ -306,6 +367,7 @@ export function renderCanonicalSceneSummary(snapshot: SceneSnapshot, maxChars = 
     g: Object.values(snapshot.groups).map((group) => ({ id: group.id, n: group.nodeIds })),
     a: snapshot.annotations.map((annotation) => ({ t: annotation.targetId, s: annotation.style })),
     f: snapshot.selection.focusedNodeIds,
+    ...(spatialHealth ? { sp: spatialHealth } : {}),
   };
 
   let json = JSON.stringify(summary);
