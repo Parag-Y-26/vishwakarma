@@ -7,6 +7,33 @@ function textContent(content: readonly { type: string }[]): string {
     : []).join('');
 }
 
+function readMessageField(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim().length > 0) return value.trim();
+  if (typeof value === 'object' && value !== null && 'message' in value) {
+    const nested = (value as { message?: unknown }).message;
+    if (typeof nested === 'string' && nested.trim().length > 0) return nested.trim();
+  }
+  return undefined;
+}
+
+function extractErrorMessage(data: Record<string, unknown>): string | undefined {
+  return (
+    readMessageField(data.error) ??
+    readMessageField(data.failure) ??
+    readMessageField(data.diagnostic) ??
+    readMessageField(data.reason) ??
+    readMessageField(data.message)
+  );
+}
+
+const ERROR_EVENT_TYPES = new Set([
+  'error',
+  'turn/error',
+  'llm/error',
+  'agent/error',
+  'assistant/error',
+]);
+
 /** Project SDK notifications into the small browser-safe canvas/chat event protocol. */
 export function projectNotification(
   notification: HarnessNotification,
@@ -42,7 +69,27 @@ export function projectNotification(
   if (!('type' in event) || typeof event.type !== 'string' || !('data' in event)) return [];
   const data = event.data;
   if (typeof data !== 'object' || data === null) return [];
+  const record = data as Record<string, unknown>;
   const timestamp = 'time' in event && typeof event.time === 'number' ? event.time : undefined;
+
+  if (ERROR_EVENT_TYPES.has(event.type)) {
+    return [{
+      type: 'run_error',
+      error: (extractErrorMessage(record) ?? 'Provider turn failed.').slice(0, 500),
+    }];
+  }
+  if (
+    event.type === 'turn/end' &&
+    (record.stopReason === 'error' ||
+      record.finishReason === 'error' ||
+      record.error !== undefined ||
+      record.failure !== undefined)
+  ) {
+    return [{
+      type: 'run_error',
+      error: (extractErrorMessage(record) ?? 'Provider turn ended with an error.').slice(0, 500),
+    }];
+  }
 
   if (event.type === 'tool/call' && 'callId' in data && 'name' in data) {
     const callId = String(data.callId);
@@ -82,7 +129,9 @@ export function projectNotification(
   if (event.type === 'assistant/message' && 'message' in data) {
     const message = data.message;
     if (typeof message !== 'object' || message === null || !('content' in message) || !Array.isArray(message.content)) return [];
-    return [{ type: 'assistant_message', text: textContent(message.content), timestamp }];
+    const text = textContent(message.content);
+    if (text.trim().length === 0) return [];
+    return [{ type: 'assistant_message', text, timestamp }];
   }
   return [];
 }

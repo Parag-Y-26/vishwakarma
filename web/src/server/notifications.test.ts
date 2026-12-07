@@ -142,6 +142,44 @@ describe('projectNotification', () => {
       { type: 'assistant_message', text: 'Hello world', timestamp: 210 },
     ]);
 
+    // Tool-only assistant message with no text must not emit an empty assistant_message
+    expect(projectNotification(notify('session.event', {
+      sessionId: 's-2',
+      event: {
+        type: 'assistant/message',
+        time: 215,
+        data: {
+          message: {
+            content: [{ type: 'tool-call' }],
+          },
+        },
+      },
+    }), toolNames)).toEqual([]);
+
     expect(projectNotification(notify('other.method', {}), toolNames)).toEqual([]);
+  });
+
+  it('projects turn and provider error notifications to run_error', () => {
+    const toolNames = new Map<string, string>();
+
+    expect(projectNotification(notify('session.event', {
+      sessionId: 's-3',
+      event: {
+        type: 'llm/error',
+        data: { failure: { message: 'NVIDIA NIM requires credential NVIDIA_API_KEY' } },
+      },
+    }), toolNames)).toEqual([
+      { type: 'run_error', error: 'NVIDIA NIM requires credential NVIDIA_API_KEY' },
+    ]);
+
+    expect(projectNotification(notify('session.event', {
+      sessionId: 's-3',
+      event: {
+        type: 'turn/end',
+        data: { stopReason: 'error', error: 'HTTP 401 Unauthorized' },
+      },
+    }), toolNames)).toEqual([
+      { type: 'run_error', error: 'HTTP 401 Unauthorized' },
+    ]);
   });
 });

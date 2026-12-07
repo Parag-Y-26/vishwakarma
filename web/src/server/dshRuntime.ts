@@ -311,15 +311,37 @@ export class DshRuntimeManager {
         }
         if (aborted || signal?.aborted) throw this.abortReason(signal!);
         const toolNames = new Map<string, string>();
+        let lastProjectedError: string | undefined;
         const result = await harness.run(request.prompt, {
           sessionId: request.sessionId,
           onNotification: (notification: HarnessNotification) => {
             if (aborted || signal?.aborted) return;
-            for (const event of projectNotification(notification, toolNames)) emit(event);
+            for (const event of projectNotification(notification, toolNames)) {
+              if (event.type === 'run_error') {
+                lastProjectedError = event.error;
+              }
+              emit(event);
+            }
           },
         });
         this.activeSessions.add(result.sessionId);
         if (aborted || signal?.aborted) throw this.abortReason(signal!);
+        if (lastProjectedError) {
+          return result;
+        }
+        const trimmedResponse = result.finalResponse.trim();
+        const failedFinish =
+          result.finishReason === 'error' ||
+          (!trimmedResponse &&
+            result.finishReason !== 'stop' &&
+            result.finishReason !== 'tool-calls');
+        if (failedFinish) {
+          emit({
+            type: 'run_error',
+            error: `Provider turn failed (finishReason: ${String(result.finishReason)}). Check your API key, model ID, and server logs.`,
+          });
+          return result;
+        }
         emit({
           type: 'run_complete',
           sessionId: result.sessionId,
