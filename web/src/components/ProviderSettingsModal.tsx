@@ -23,16 +23,23 @@ interface UnlimitedSvgHealthState {
   error?: string;
 }
 
+export interface ProviderSaveMeta {
+  configuredProviders?: Partial<Record<ProviderId, boolean>>;
+  hasActiveApiKey?: boolean;
+}
+
 interface ProviderSettingsModalProps {
   open: boolean;
   config: ProviderConfig;
+  configuredProviders?: Partial<Record<ProviderId, boolean>>;
   onClose: () => void;
-  onSave: (next: ProviderConfig) => void;
+  onSave: (next: ProviderConfig, meta?: ProviderSaveMeta) => void;
 }
 
 export function ProviderSettingsModal({
   open,
   config,
+  configuredProviders,
   onClose,
   onSave,
 }: ProviderSettingsModalProps) {
@@ -68,6 +75,7 @@ export function ProviderSettingsModal({
 
   const activePreset =
     PROVIDER_PRESETS.find((p) => p.id === draft.providerId) ?? PROVIDER_PRESETS[0];
+  const hasSavedKeyForDraft = Boolean(configuredProviders?.[draft.providerId]);
 
   const handleSelectProvider = (id: ProviderId) => {
     const preset = PROVIDER_PRESETS.find((p) => p.id === id);
@@ -138,22 +146,32 @@ export function ProviderSettingsModal({
     const normalized: ProviderConfig = {
       ...draft,
       baseUrl: draft.baseUrl.trim(),
+      apiKey: draft.apiKey.trim(),
       modelId: draft.modelId.trim(),
       unlimitedSvg: {
         ...draft.unlimitedSvg,
         endpoint: draft.unlimitedSvg.endpoint.trim(),
       },
     };
-    const synced = await syncProviderToDsh(normalized);
-    onSave(synced ? { ...normalized, apiKey: '' } : normalized);
+    const result = await syncProviderToDsh(normalized);
+    onSave(
+      result.synced ? { ...normalized, apiKey: '' } : normalized,
+      result.synced
+        ? {
+            configuredProviders: result.configuredProviders,
+            hasActiveApiKey: result.hasActiveApiKey,
+          }
+        : undefined,
+    );
     setSaving(false);
 
-    if (synced) {
+    if (result.synced) {
       onClose();
       return;
     }
     setSyncWarning(
-      'dsh is offline. Preferences (including Unlimited-SVG endpoint) were saved on this device; the API key remains only in this tab and was not synced.',
+      result.error ??
+        'dsh is offline. Preferences (including Unlimited-SVG endpoint) were saved on this device; the API key remains only in this tab and was not synced.',
     );
   };
 
@@ -255,11 +273,29 @@ export function ProviderSettingsModal({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-cocoa mb-1">API Key</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-cocoa">API Key</label>
+                  {hasSavedKeyForDraft && (
+                    <span
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold m3-pill"
+                      style={{
+                        background: 'rgba(22, 163, 74, 0.12)',
+                        color: '#15803D',
+                      }}
+                    >
+                      <CheckCircle2 className="w-3 h-3" />
+                      Saved in dsh
+                    </span>
+                  )}
+                </div>
                 <input
                   type="password"
                   value={draft.apiKey}
-                  placeholder={activePreset.keyPlaceholder}
+                  placeholder={
+                    hasSavedKeyForDraft
+                      ? 'Saved — leave blank to keep existing key'
+                      : activePreset.keyPlaceholder
+                  }
                   onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
                   className="w-full px-3.5 py-2 text-xs font-mono rounded-2xl outline-none"
                   style={{

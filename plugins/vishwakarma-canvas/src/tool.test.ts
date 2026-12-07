@@ -6,6 +6,7 @@ import {
   type ToolDefinition,
 } from '@deepseek-ai/dsh-tools';
 import { CanvasUpdateSchema, createEmptySceneSnapshot, type CanvasUpdate } from './scene.ts';
+import { CANVAS_UPDATE_TOOL_PARAMETERS } from './tool-parameters.ts';
 import { createUpdateCanvasTool, type CanvasToolHost, type UpdateCanvasResult } from './tool.ts';
 
 const accepted: UpdateCanvasResult = {
@@ -43,6 +44,16 @@ function execution(agent?: Agent): Parameters<ToolDefinition['execute']>[1] {
 }
 
 describe('createUpdateCanvasTool', () => {
+  it('exposes an OpenAI/NIM-compatible root object JSON schema without oneOf or const', () => {
+    expect(CANVAS_UPDATE_TOOL_PARAMETERS.type).toBe('object');
+    expect(CANVAS_UPDATE_TOOL_PARAMETERS.properties).toBeDefined();
+    expect(CANVAS_UPDATE_TOOL_PARAMETERS.required).toEqual(['action']);
+
+    const serialized = JSON.stringify(CANVAS_UPDATE_TOOL_PARAMETERS);
+    expect(serialized).not.toContain('"oneOf"');
+    expect(serialized).not.toContain('"const"');
+  });
+
   it('validates and forwards a semantic update with its agent and call identity', async () => {
     const { host, commit } = createHost();
     const tool = createUpdateCanvasTool(host);

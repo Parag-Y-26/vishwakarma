@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { HarnessNotification } from '@deepseek-ai/dsh-sdk-client';
 import type { DshEvent } from '../lib/dshEvents';
 import { DshRuntimeManager } from './dshRuntime';
 
@@ -46,5 +47,59 @@ describe('DshRuntimeManager cancellation', () => {
     )).rejects.toBe(reason);
     expect(run).not.toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();
+  });
+
+  it('emits run_error instead of empty run_complete when a turn ends with error finishReason', async () => {
+    const runtime = new DshRuntimeManager();
+    const run = vi.fn(async () => ({
+      sessionId: 'err-session',
+      finalResponse: '',
+      finishReason: 'error',
+    }));
+    const close = vi.fn(async () => {});
+    Reflect.set(runtime, 'harness', { run, close });
+    const events: DshEvent[] = [];
+
+    await runtime.runPrompt(
+      { prompt: 'hi', sessionId: 'err-session' },
+      (event) => events.push(event),
+    );
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: 'run_error',
+    });
+    expect(events[0]?.type === 'run_error' && events[0].error).toContain('finishReason: error');
+  });
+
+  it('does not emit run_complete after a projected run_error notification', async () => {
+    const runtime = new DshRuntimeManager();
+    const run = vi.fn(async (_prompt: string, opts: { onNotification?: (n: HarnessNotification) => void }) => {
+      opts.onNotification?.({
+        method: 'session.event',
+        params: {
+          sessionId: 'err-notify',
+          event: {
+            type: 'llm/error',
+            data: { failure: { message: 'Invalid API key' } },
+          },
+        },
+      } as unknown as HarnessNotification);
+      return {
+        sessionId: 'err-notify',
+        finalResponse: '',
+        finishReason: 'error',
+      };
+    });
+    const close = vi.fn(async () => {});
+    Reflect.set(runtime, 'harness', { run, close });
+    const events: DshEvent[] = [];
+
+    await runtime.runPrompt(
+      { prompt: 'hi', sessionId: 'err-notify' },
+      (event) => events.push(event),
+    );
+
+    expect(events).toEqual([{ type: 'run_error', error: 'Invalid API key' }]);
   });
 });

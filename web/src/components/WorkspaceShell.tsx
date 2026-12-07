@@ -22,7 +22,7 @@ import { CanvasStage } from './canvas/CanvasStage';
 import { PHASE1_DEMO_STEPS } from '@/engine/demoPatches';
 import { downloadStandaloneSvg } from '@/engine/svgExporter';
 import { formatManualEditsForPrompt } from '@/lib/canvasSync';
-import { checkDshHealth, streamDshPrompt } from '@/lib/dshClient';
+import { checkDshHealth, fetchDshProviderStatus, streamDshPrompt } from '@/lib/dshClient';
 import { forkSessionAtTurn, type SessionBranch } from '@/lib/sessionBranching';
 import {
   buildCritiqueCanvasUpdate,
@@ -41,6 +41,7 @@ import {
   loadProviderConfig,
   saveProviderConfig,
   type ProviderConfig,
+  type ProviderId,
 } from '@/lib/providers';
 import { useSceneStore } from '@/store/sceneStore';
 import type { CanvasUpdate, SceneNode, SceneSnapshot } from '@/types/scene';
@@ -141,6 +142,10 @@ export function WorkspaceShell() {
   const [providerConfig, setProviderConfig] = useState<ProviderConfig>(
     getDefaultProviderConfig,
   );
+  const [configuredProviders, setConfiguredProviders] = useState<
+    Partial<Record<ProviderId, boolean>>
+  >({});
+  const [hasActiveApiKey, setHasActiveApiKey] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dshConnected, setDshConnected] = useState(false);
   const [input, setInput] = useState('');
@@ -180,7 +185,27 @@ export function WorkspaceShell() {
 
   useEffect(() => {
     setProviderConfig(loadProviderConfig());
-    checkDshHealth().then((status) => setDshConnected(status.connected));
+    void checkDshHealth().then((status) => {
+      setDshConnected(status.connected);
+      if (status.hasApiKey !== undefined) {
+        setHasActiveApiKey(status.hasApiKey);
+      }
+    });
+    void fetchDshProviderStatus().then((status) => {
+      if (!status) return;
+      setConfiguredProviders(status.configuredProviders);
+      setHasActiveApiKey(status.hasActiveApiKey);
+      setProviderConfig((prev) => {
+        const merged: ProviderConfig = {
+          ...prev,
+          providerId: status.preferences.providerId,
+          baseUrl: status.preferences.baseUrl,
+          modelId: status.preferences.modelId,
+        };
+        saveProviderConfig(merged);
+        return merged;
+      });
+    });
   }, []);
 
   useEffect(() => {
@@ -497,18 +522,23 @@ export function WorkspaceShell() {
 
     let latestText = '';
     let finalResponse = '';
+    let finishReason: string | null = null;
+    let hadCanvasPatch = false;
     let latestDiffSummary: string | undefined;
     try {
       for await (const event of streamDshPrompt({ prompt: effectivePrompt, sessionId }, controller.signal)) {
         if (controller.signal.aborted) break;
         if (event.type === 'run_complete') {
           finalResponse = event.finalResponse;
+          finishReason = event.finishReason;
           continue;
         }
         if (event.type === 'run_error') throw new Error(event.error);
         if (event.type === 'assistant_message') {
-          latestText = event.text;
-          updateAssistant(latestText || 'Canvas updated.', false, latestDiffSummary);
+          if (event.text.trim().length > 0) {
+            latestText = event.text;
+            updateAssistant(latestText, false, latestDiffSummary);
+          }
           continue;
         }
         if (event.type === 'deliverable_patch') {
@@ -516,6 +546,7 @@ export function WorkspaceShell() {
         }
         const patchResult = useSceneStore.getState().ingestCordisEvent(event);
         if (patchResult?.ok) {
+          hadCanvasPatch = true;
           latestDiffSummary = patchResult.diffSummary;
         }
       }
@@ -526,7 +557,20 @@ export function WorkspaceShell() {
       if (editsHeader) {
         useSceneStore.getState().clearManualEdits();
       }
-      const response = finalResponse || latestText || 'Turn complete.';
+      if (finishReason === 'error') {
+        updateAssistant(
+          'Provider returned an error. Check your API key and model in Provider Settings.',
+          true,
+          latestDiffSummary,
+        );
+        return;
+      }
+      const response =
+        finalResponse.trim() ||
+        latestText.trim() ||
+        (hadCanvasPatch
+          ? 'Canvas updated.'
+          : 'No response was returned by the provider. Verify your API key and model ID in Provider Settings.');
       updateAssistant(response, true, latestDiffSummary);
     } catch (error) {
       if (
@@ -914,6 +958,7 @@ export function WorkspaceShell() {
         turnLabel={`Turn ${activeTurnIndex}/${maxTurnIndex}`}
         providerConfig={providerConfig}
         dshConnected={dshConnected}
+        hasActiveApiKey={hasActiveApiKey}
         surfaceSwitchDisabled={isSending || isTracing}
         onSelectSurface={(surface) => {
           setSurfaceOverride(null);
@@ -1576,11 +1621,23 @@ export function WorkspaceShell() {
       <ProviderSettingsModal
         open={settingsOpen}
         config={providerConfig}
+        configuredProviders={configuredProviders}
         onClose={() => setSettingsOpen(false)}
-        onSave={(next) => {
+        onSave={(next, meta) => {
           saveProviderConfig(next);
           setProviderConfig(next);
-          void checkDshHealth().then((status) => setDshConnected(status.connected));
+          if (meta?.configuredProviders) {
+            setConfiguredProviders(meta.configuredProviders);
+          }
+          if (meta?.hasActiveApiKey !== undefined) {
+            setHasActiveApiKey(meta.hasActiveApiKey);
+          }
+          void checkDshHealth().then((status) => {
+            setDshConnected(status.connected);
+            if (status.hasApiKey !== undefined) {
+              setHasActiveApiKey(status.hasApiKey);
+            }
+          });
         }}
       />
     </div>

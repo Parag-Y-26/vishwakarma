@@ -189,7 +189,12 @@ describe.skipIf(!hasHarness)('real dsh SDK canvas composition', () => {
         modelId: 'mock-canvas',
       });
       const health = await runtime.health();
-      expect(health).toEqual({ connected: true, endpoint: '/api/dsh' });
+      expect(health).toMatchObject({
+        connected: true,
+        endpoint: '/api/dsh',
+        providerId: 'custom',
+        hasApiKey: true,
+      });
       const runtimePatch = parse(await readFile(join(home, 'vishwakarma.cordis.yml'), 'utf8')) as Array<{
         insert?: Array<{ id: string }>;
       }>;
