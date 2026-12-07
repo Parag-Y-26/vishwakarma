@@ -4,7 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials';
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local';
-import { DeepSeekHarness, type HarnessNotification, type RunResult } from '@deepseek-ai/dsh-sdk-client';
+import { DeepSeekHarness, type HarnessNotification, type RunResult, type SdkUserQuestionAnswer, type SdkUserQuestionRequest, type SdkUserQuestionResult } from '@deepseek-ai/dsh-sdk-client';
 import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session';
 import { PersistedSessionDataService } from '@deepseek-ai/dsh-session-data-persisted';
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence';
@@ -44,7 +44,9 @@ const VISHWAKARMA_PERSONA_PREFIX =
   + '(2) Use `"simulation"` ONLY when the user asks for interactive sliders, adjustable inputs/variables, capacity/load modeling, or live formula outputs (provide `payload.nodes`, `payload.edges`, and `payload.config` with `title`, `unit`, `variables`, `formulas`, and `capacities`) — NEVER use `"simulation"` for plain process explanations. '
   + '(3) Use `"stepper"` ONLY for algorithm/code execution traces or data-structure state steps — NEVER use `"stepper"` for non-code industrial or biological processes. '
   + '(4) Use `"decision"` for option comparisons and trade-off matrices, `"timeline"` for chronological roadmaps/schedules, `"editorial"` for structured explainers, `"wireframe"` for UI mockups, and `"whiteboard"` for freeform brainstorming. '
-  + 'If the user explicitly specifies a surface via `/graph <surface>`, use that surface when confirmed; if it clearly conflicts with their topic and is unconfirmed, say no politely, explain why another surface fits better, and ask if they still want to force it.';
+  + 'If the user explicitly specifies a surface via `/graph <surface>`, use that surface when confirmed; if it clearly conflicts with their topic and is unconfirmed, say no politely, explain why another surface fits better, and ask if they still want to force it. '
+  + 'SPATIAL CLARITY RULE: Check `sp` (spatial overlap/crowding diagnostics) in `<scene_graph>` whenever present. Only set `groupId` to an existing group ID from `groups` (never a node ID), keep edge labels concise (<=24 chars), and group crowded regions (>10 nodes) to prevent edge-label and node overlap. '
+  + 'VISUAL RICHNESS RULE: Make diagrams visually engaging instead of plain text boxes by attaching `node.visual` on key nodes: use `{ type: "sticker", stickerId }` (`bauxite-ore`, `crusher`, `digester`, `clarifier`, `precipitator`, `rotary-kiln`, `electrolysis-cell`, `ingot`, `recycle`, `sun`, `leaf`, `beaker`, `bolt`, `server`, `database`), `{ type: "image", url }` (call `search_visual_media` first to get verified Wikimedia Commons URLs—never guess URLs), or `{ type: "svg", viewBox: "0 0 80 48", svg: "<path .../>" }` for bespoke mini vector illustrations.';
 
 const ProviderConfigSchema = z.object({
   providerId: z.enum(['nvidia-nim', 'openrouter', 'openai', 'anthropic', 'custom']),
@@ -122,6 +124,8 @@ export class DshRuntimeManager {
   private harness: DeepSeekHarness | undefined;
   private credentialsCache: { mtimeMs: number; status: Record<ProviderId, boolean> } | undefined;
   private readonly activeSessions = new Set<string>();
+  private readonly pendingQuestions = new Map<string, (result: SdkUserQuestionResult) => void>();
+  private activeRunEmit: ((event: DshEvent) => void) | undefined;
   private queue: Promise<void> = Promise.resolve();
 
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
@@ -289,13 +293,93 @@ export class DshRuntimeManager {
       provider: config.providerId,
       model: config.modelId,
       initializeTimeoutMs: 30_000,
+      onUserQuestion: (request: SdkUserQuestionRequest, { signal }) =>
+        this.handleUserQuestion(request, signal),
     });
     return this.harness;
+  }
+
+  private handleUserQuestion(
+    request: SdkUserQuestionRequest,
+    signal: AbortSignal,
+  ): Promise<SdkUserQuestionResult> {
+    if (signal.aborted || !this.activeRunEmit) {
+      return Promise.resolve({ cancelled: true });
+    }
+    return new Promise<SdkUserQuestionResult>((resolve) => {
+      const timeoutHandle = setTimeout(() => {
+        this.activeRunEmit?.({
+          type: 'user_question_cancelled',
+          requestId: request.requestId,
+          timestamp: Date.now(),
+        });
+        finish({ cancelled: true });
+      }, 300_000);
+      const cleanup = () => {
+        clearTimeout(timeoutHandle);
+        this.pendingQuestions.delete(request.requestId);
+        signal.removeEventListener('abort', onAbort);
+      };
+      const finish = (result: SdkUserQuestionResult) => {
+        cleanup();
+        resolve(result);
+      };
+      const onAbort = () => {
+        this.activeRunEmit?.({
+          type: 'user_question_cancelled',
+          requestId: request.requestId,
+          timestamp: Date.now(),
+        });
+        finish({ cancelled: true });
+      };
+      this.pendingQuestions.set(request.requestId, finish);
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.activeRunEmit?.({
+        type: 'user_question',
+        requestId: request.requestId,
+        sessionId: request.sessionId,
+        questions: request.questions.map((q) => ({
+          id: q.id,
+          ...(q.header ? { header: q.header } : {}),
+          question: q.question,
+          ...(q.options
+            ? {
+                options: q.options.map((opt) => ({
+                  label: opt.label,
+                  ...(opt.description ? { description: opt.description } : {}),
+                })),
+              }
+            : {}),
+          ...(q.multiSelect !== undefined ? { multiSelect: q.multiSelect } : {}),
+        })),
+        timestamp: Date.now(),
+      });
+    });
+  }
+
+  /** Resolves a pending `tool-ask-user` prompt with the user's selected/typed answers. */
+  answerUserQuestion(requestId: string, answer: SdkUserQuestionAnswer): boolean {
+    const resolver = this.pendingQuestions.get(requestId);
+    if (!resolver) return false;
+    resolver(answer);
+    return true;
+  }
+
+  /** Cancels a pending `tool-ask-user` prompt when the user dismisses it in chat. */
+  cancelUserQuestion(requestId: string): boolean {
+    const resolver = this.pendingQuestions.get(requestId);
+    if (!resolver) return false;
+    resolver({ cancelled: true });
+    return true;
   }
 
   private async closeHarness(): Promise<void> {
     const current = this.harness;
     this.activeSessions.clear();
+    for (const resolver of this.pendingQuestions.values()) {
+      resolver({ cancelled: true });
+    }
+    this.pendingQuestions.clear();
     if (!current) return;
     this.harness = undefined;
     await current.close();
@@ -378,6 +462,23 @@ export class DshRuntimeManager {
       apiKey,
       signal,
     });
+  }
+
+  /** Returns the active provider endpoint, model, and saved API key for server-side media routes. */
+  async getActiveProviderConnection(): Promise<{
+    providerId: ProviderId;
+    baseUrl: string;
+    modelId: string;
+    apiKey?: string;
+  }> {
+    const preferences = await this.ensurePreferences();
+    const apiKey = await this.readSavedApiKey(preferences.providerId);
+    return {
+      providerId: preferences.providerId,
+      baseUrl: preferences.baseUrl,
+      modelId: preferences.modelId,
+      ...(apiKey ? { apiKey } : {}),
+    };
   }
 
   /** Read-only provider status runs outside the harness queue so settings open instantly mid-stream. */
@@ -468,6 +569,7 @@ export class DshRuntimeManager {
         void this.closeHarness().catch(() => undefined);
       };
       signal?.addEventListener('abort', onAbort, { once: true });
+      this.activeRunEmit = emit;
       try {
         const harness = await this.getHarness();
         if (aborted || signal?.aborted) throw this.abortReason(signal!);
@@ -519,6 +621,7 @@ export class DshRuntimeManager {
         });
         return result;
       } finally {
+        this.activeRunEmit = undefined;
         signal?.removeEventListener('abort', onAbort);
       }
     });
