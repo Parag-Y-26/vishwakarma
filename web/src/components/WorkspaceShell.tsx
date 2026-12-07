@@ -4,9 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   GitBranch,
+  History,
   ImagePlus,
   Layers,
   MessageSquareText,
+  Plus,
+  RefreshCw,
   Send,
   Settings,
   Sparkles,
@@ -16,13 +19,27 @@ import {
 } from 'lucide-react';
 import { TopHeaderBar } from './TopHeaderBar';
 import { ProviderSettingsModal } from './ProviderSettingsModal';
+import {
+  AgentTracePanel,
+  type SubagentTraceItem,
+  type TokenUsageSummary,
+  type ToolTraceItem,
+} from './chat/AgentTracePanel';
+import { ChatMessageContent } from './chat/ChatMessageContent';
 import { NodeChip } from './chat/NodeChip';
+import { SlashCommandMenu, type SlashCommandOption } from './chat/SlashCommandMenu';
 import { TurnDiffPill } from './chat/TurnDiffPill';
 import { CanvasStage } from './canvas/CanvasStage';
 import { PHASE1_DEMO_STEPS } from '@/engine/demoPatches';
 import { downloadStandaloneSvg } from '@/engine/svgExporter';
 import { formatManualEditsForPrompt } from '@/lib/canvasSync';
-import { checkDshHealth, fetchDshProviderStatus, streamDshPrompt } from '@/lib/dshClient';
+import {
+  checkDshHealth,
+  fetchDshProviderStatus,
+  fetchDshSessions,
+  streamDshPrompt,
+  type DshSessionSummary,
+} from '@/lib/dshClient';
 import { forkSessionAtTurn, type SessionBranch } from '@/lib/sessionBranching';
 import {
   buildCritiqueCanvasUpdate,
@@ -33,7 +50,6 @@ import {
   buildNodeActionDisplayText,
   buildNodeActionPrompt,
   buildOfflineNodeActionResult,
-  parseInlineNodeChips,
   type NodeActionKind,
 } from '@/lib/nodeChips';
 import {
@@ -64,7 +80,20 @@ interface ChatMessage {
   turnIndex?: number;
   diffSummary?: string;
   imagePreview?: string;
+  isError?: boolean;
+  retryPrompt?: string;
+  isStreaming?: boolean;
+  reasoning?: string;
+  tools?: ToolTraceItem[];
+  subagents?: SubagentTraceItem[];
+  usage?: TokenUsageSummary;
 }
+
+const WELCOME_MESSAGE: ChatMessage = {
+  id: 'welcome',
+  role: 'ai',
+  text: 'DeepSeek Harness (`dsh`) is ready. Ask anything, type `/` for agent commands (`/blueprint`, `/research`, `/critique`, `/declutter`), or upload an image to trace live SVG.',
+};
 
 function slugifyNodeId(label: string, existingNodes: SceneSnapshot['nodes']): string {
   const base = label
@@ -166,22 +195,19 @@ export function WorkspaceShell() {
   const [forkingTurn, setForkingTurn] = useState<number | null>(null);
   const [branches, setBranches] = useState<SessionBranch[]>([]);
   const [activeBranchId, setActiveBranchId] = useState<string | null>(null);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [savedSessions, setSavedSessions] = useState<DshSessionSummary[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const composerInputRef = useRef<HTMLInputElement | null>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
   const sessionIdRef = useRef('');
   const liveAbortRef = useRef<AbortController | null>(null);
   const traceAbortRef = useRef<AbortController | null>(null);
   const tracedContainerRef = useRef<HTMLDivElement | null>(null);
   const objectUrlsRef = useRef<string[]>([]);
 
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'ai',
-      text: 'Vishwakarma Phase 2 live dsh routing is ready when a provider is configured. Offline mode keeps the pure-SVG demo: try "next", "add Payment Service", "focus orders-db", or "reset". Upload, paste, or drop an image to trigger baidu/Unlimited-SVG on demand.',
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
 
   useEffect(() => {
     setProviderConfig(loadProviderConfig());
@@ -206,7 +232,12 @@ export function WorkspaceShell() {
         return merged;
       });
     });
+    void fetchDshSessions().then(setSavedSessions);
   }, []);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages]);
 
   useEffect(() => {
     return () => {
@@ -254,10 +285,41 @@ export function WorkspaceShell() {
     ]);
   };
 
-  const updateMessageText = (messageId: string, text: string) => {
+  const updateMessage = (messageId: string, updater: (msg: ChatMessage) => ChatMessage) => {
     setMessages((prev) =>
-      prev.map((message) => (message.id === messageId ? { ...message, text } : message)),
+      prev.map((message) => (message.id === messageId ? updater(message) : message)),
     );
+  };
+
+  const updateMessageText = (messageId: string, text: string) => {
+    updateMessage(messageId, (message) => ({ ...message, text }));
+  };
+
+  const handleNewChat = () => {
+    if (isSending || isTracing) return;
+    sessionIdRef.current = `session-${crypto.randomUUID().replaceAll('-', '')}`;
+    setBranches([]);
+    setActiveBranchId(null);
+    setSessionsOpen(false);
+    setSurfaceOverride(null);
+    setMessages([WELCOME_MESSAGE]);
+    composerInputRef.current?.focus();
+  };
+
+  const handleSelectSavedSession = (sessionId: string) => {
+    if (isSending || isTracing) return;
+    sessionIdRef.current = sessionId;
+    setActiveBranchId(null);
+    setSessionsOpen(false);
+    setMessages([
+      WELCOME_MESSAGE,
+      {
+        id: `a-resume-${Date.now()}`,
+        role: 'ai',
+        text: `Resumed persisted \`dsh\` session \`${sessionId}\`. Your next prompt continues with its saved context.`,
+      },
+    ]);
+    composerInputRef.current?.focus();
   };
 
   const runUnlimitedSvgTrace = async (
@@ -477,12 +539,29 @@ export function WorkspaceShell() {
           turnIndex,
         },
       ]);
+      void fetchDshSessions().then(setSavedSessions);
     } finally {
       setForkingTurn(null);
     }
   };
 
   const handleLiveSend = async (promptForLlm: string, displayUserText?: string) => {
+    if (dshConnected && !hasActiveApiKey && providerConfig.providerId !== 'custom') {
+      const now = Date.now();
+      setMessages((prev) => [
+        ...prev,
+        { id: `u-key-${now}`, role: 'user', text: displayUserText ?? promptForLlm },
+        {
+          id: `a-key-${now + 1}`,
+          role: 'ai',
+          isError: true,
+          retryPrompt: promptForLlm,
+          text: `No API key is saved for **${providerConfig.providerId}** yet. Open Provider Settings to add your key, then click Retry.`,
+        },
+      ]);
+      return;
+    }
+
     liveAbortRef.current?.abort();
     const controller = new AbortController();
     liveAbortRef.current = controller;
@@ -499,28 +578,33 @@ export function WorkspaceShell() {
     setMessages((prev) => [
       ...prev,
       { id: `u-live-${now}`, role: 'user', text: displayUserText ?? promptForLlm },
-      { id: assistantId, role: 'ai', text: 'Thinking with dsh…' },
+      {
+        id: assistantId,
+        role: 'ai',
+        text: 'Thinking with dsh…',
+        isStreaming: true,
+        tools: [],
+        subagents: [],
+      },
     ]);
 
-    const updateAssistant = (text: string, complete = false, diffSummary?: string) => {
+    const finalizeAssistant = (
+      text: string,
+      opts?: { isError?: boolean; diffSummary?: string },
+    ) => {
       const state = useSceneStore.getState();
-      setMessages((prev) =>
-        prev.map((message) =>
-          message.id === assistantId
-            ? {
-                ...message,
-                text,
-                ...(complete && state.activeTurnIndex > 0
-                  ? { turnIndex: state.activeTurnIndex }
-                  : {}),
-                ...(diffSummary ? { diffSummary } : {}),
-              }
-            : message,
-        ),
-      );
+      updateMessage(assistantId, (message) => ({
+        ...message,
+        text,
+        isStreaming: false,
+        ...(opts?.isError ? { isError: true, retryPrompt: promptForLlm } : {}),
+        ...(state.activeTurnIndex > 0 ? { turnIndex: state.activeTurnIndex } : {}),
+        ...(opts?.diffSummary ? { diffSummary: opts.diffSummary } : {}),
+      }));
     };
 
     let latestText = '';
+    let streamedDeltaText = '';
     let finalResponse = '';
     let finishReason: string | null = null;
     let hadCanvasPatch = false;
@@ -534,12 +618,113 @@ export function WorkspaceShell() {
           continue;
         }
         if (event.type === 'run_error') throw new Error(event.error);
+        if (event.type === 'assistant_delta') {
+          streamedDeltaText += event.delta;
+          latestText = streamedDeltaText;
+          updateMessage(assistantId, (message) => ({
+            ...message,
+            text: streamedDeltaText,
+          }));
+          continue;
+        }
+        if (event.type === 'reasoning_delta') {
+          updateMessage(assistantId, (message) => ({
+            ...message,
+            reasoning: `${message.reasoning ?? ''}${event.delta}`,
+          }));
+          continue;
+        }
+        if (event.type === 'reasoning_message') {
+          updateMessage(assistantId, (message) => ({
+            ...message,
+            reasoning: event.text,
+          }));
+          continue;
+        }
+        if (event.type === 'usage') {
+          updateMessage(assistantId, (message) => ({
+            ...message,
+            usage: {
+              inputTokens: event.inputTokens,
+              outputTokens: event.outputTokens,
+              ...(event.reasoningTokens !== undefined
+                ? { reasoningTokens: event.reasoningTokens }
+                : {}),
+              ...(event.totalTokens !== undefined ? { totalTokens: event.totalTokens } : {}),
+            },
+          }));
+          continue;
+        }
         if (event.type === 'assistant_message') {
           if (event.text.trim().length > 0) {
             latestText = event.text;
-            updateAssistant(latestText, false, latestDiffSummary);
+            streamedDeltaText = event.text;
+            updateMessage(assistantId, (message) => ({
+              ...message,
+              text: latestText,
+            }));
           }
           continue;
+        }
+        if (event.type === 'tool_start') {
+          const callId = event.callId ?? `${event.toolName}-${Date.now()}`;
+          updateMessage(assistantId, (message) => ({
+            ...message,
+            tools: [
+              ...(message.tools ?? []),
+              {
+                callId,
+                toolName: event.toolName,
+                status: 'running',
+                ...(event.input ? { input: event.input } : {}),
+              },
+            ],
+          }));
+        }
+        if (event.type === 'tool_end') {
+          updateMessage(assistantId, (message) => {
+            const existing = message.tools ?? [];
+            const matchIdx = existing.findIndex(
+              (item) =>
+                (event.callId && item.callId === event.callId) ||
+                (item.toolName === event.toolName && item.status === 'running'),
+            );
+            const updatedItem: ToolTraceItem = {
+              callId: event.callId ?? `${event.toolName}-${Date.now()}`,
+              toolName: event.toolName,
+              status: event.ok === false ? 'error' : 'ok',
+              ...(matchIdx >= 0 && existing[matchIdx]?.input
+                ? { input: existing[matchIdx].input }
+                : {}),
+              ...(event.output ? { output: event.output } : {}),
+              ...(event.error ? { error: event.error } : {}),
+            };
+            if (matchIdx >= 0) {
+              const nextTools = [...existing];
+              nextTools[matchIdx] = updatedItem;
+              return { ...message, tools: nextTools };
+            }
+            return { ...message, tools: [...existing, updatedItem] };
+          });
+        }
+        if (event.type === 'subagent_spawn') {
+          updateMessage(assistantId, (message) => ({
+            ...message,
+            subagents: [
+              ...(message.subagents ?? []).filter((s) => s.agentId !== event.agentId),
+              { agentId: event.agentId, role: event.role, status: 'running' },
+            ],
+          }));
+        }
+        if (event.type === 'subagent_done') {
+          updateMessage(assistantId, (message) => ({
+            ...message,
+            subagents: (message.subagents ?? []).map((s) =>
+              s.agentId === event.agentId
+                ? { ...s, status: 'done', ...(event.summary ? { summary: event.summary } : {}) }
+                : s,
+            ),
+          }));
         }
         if (event.type === 'deliverable_patch') {
           setSurfaceOverride(null);
@@ -551,17 +736,16 @@ export function WorkspaceShell() {
         }
       }
       if (controller.signal.aborted) {
-        updateAssistant(latestText || 'Turn cancelled.', true, latestDiffSummary);
+        finalizeAssistant(latestText || 'Turn cancelled.', { diffSummary: latestDiffSummary });
         return;
       }
       if (editsHeader) {
         useSceneStore.getState().clearManualEdits();
       }
       if (finishReason === 'error') {
-        updateAssistant(
+        finalizeAssistant(
           'Provider returned an error. Check your API key and model in Provider Settings.',
-          true,
-          latestDiffSummary,
+          { isError: true, diffSummary: latestDiffSummary },
         );
         return;
       }
@@ -571,19 +755,22 @@ export function WorkspaceShell() {
         (hadCanvasPatch
           ? 'Canvas updated.'
           : 'No response was returned by the provider. Verify your API key and model ID in Provider Settings.');
-      updateAssistant(response, true, latestDiffSummary);
+      finalizeAssistant(response, {
+        isError: !finalResponse.trim() && !latestText.trim() && !hadCanvasPatch,
+        diffSummary: latestDiffSummary,
+      });
+      void fetchDshSessions().then(setSavedSessions);
     } catch (error) {
       if (
         controller.signal.aborted ||
         (error instanceof Error && error.name === 'AbortError')
       ) {
-        updateAssistant(latestText || 'Turn cancelled.', true, latestDiffSummary);
+        finalizeAssistant(latestText || 'Turn cancelled.', { diffSummary: latestDiffSummary });
         return;
       }
-      updateAssistant(
+      finalizeAssistant(
         error instanceof Error ? error.message : 'dsh prompt failed',
-        true,
-        latestDiffSummary,
+        { isError: true, diffSummary: latestDiffSummary },
       );
     } finally {
       useSceneStore.getState().clearTelemetry();
@@ -767,11 +954,68 @@ export function WorkspaceShell() {
     }
   };
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSlashCommand = (option: SlashCommandOption) => {
+    setInput('');
+    switch (option.id) {
+      case 'blueprint':
+        handleGroundedWorkflow('blueprint');
+        break;
+      case 'research':
+        handleGroundedWorkflow('research');
+        break;
+      case 'critique':
+        void handleRunSubagentPass('critique');
+        break;
+      case 'declutter':
+        void handleRunSubagentPass('declutter');
+        break;
+      case 'parallel':
+        void handleRunSubagentPass('parallel');
+        break;
+      case 'clear':
+        handleNewChat();
+        break;
+    }
+  };
+
+  const submitPrompt = async () => {
     if (isSending || isTracing) return;
     const trimmed = input.trim();
     if (!trimmed && !pendingImage) return;
+
+    if (!pendingImage && trimmed.startsWith('/')) {
+      const cmd = trimmed.split(/\s+/)[0]?.toLowerCase();
+      if (cmd === '/blueprint') {
+        setInput('');
+        handleGroundedWorkflow('blueprint');
+        return;
+      }
+      if (cmd === '/research') {
+        setInput('');
+        handleGroundedWorkflow('research');
+        return;
+      }
+      if (cmd === '/critique') {
+        setInput('');
+        await handleRunSubagentPass('critique');
+        return;
+      }
+      if (cmd === '/declutter') {
+        setInput('');
+        await handleRunSubagentPass('declutter');
+        return;
+      }
+      if (cmd === '/parallel') {
+        setInput('');
+        await handleRunSubagentPass('parallel');
+        return;
+      }
+      if (cmd === '/clear') {
+        setInput('');
+        handleNewChat();
+        return;
+      }
+    }
 
     const currentImage = pendingImage;
     setInput('');
@@ -928,6 +1172,11 @@ export function WorkspaceShell() {
     );
   };
 
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitPrompt();
+  };
+
   const handleExportSvg = () => {
     const candidate =
       document.getElementById('vishwakarma-canvas-svg') ??
@@ -950,6 +1199,7 @@ export function WorkspaceShell() {
       ? snapshot.nodes[primarySelectedNodeId]
       : undefined;
   const traceKb = (traceBytes / 1024).toFixed(1);
+  const showSlashMenu = input.startsWith('/') && !input.includes(' ') && !isSending && !isTracing;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -1008,22 +1258,112 @@ export function WorkspaceShell() {
           )}
 
           <div
-            className="px-5 pt-4 pb-3 flex items-center justify-between"
+            className="px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-2"
             style={{ borderBottom: '1px solid rgba(113, 54, 0, 0.08)' }}
           >
-            <div>
-              <h1 className="text-sm font-semibold text-espresso">Tethered Chat</h1>
-              <p className="text-xs text-cocoa mt-0.5">
-                Upload, paste, or drop an image to trace SVG live
-              </p>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm font-semibold text-espresso">Tethered Chat</h1>
+                <span
+                  className="px-2 py-0.5 text-[10px] font-mono font-medium m3-pill"
+                  style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
+                >
+                  {activeSurface}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="text-[11px] font-mono text-cocoa hover:text-espresso truncate max-w-[210px] block mt-0.5 text-left"
+                title="Change active model or API key"
+              >
+                {providerConfig.modelId}
+              </button>
             </div>
-            <span
-              className="px-2.5 py-1 text-[11px] font-mono font-medium m3-pill"
-              style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}
-            >
-              {activeSurface}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={isSending || isTracing}
+                onClick={() => {
+                  setSessionsOpen((prev) => !prev);
+                  void fetchDshSessions().then(setSavedSessions);
+                }}
+                className="px-2.5 py-1 text-[11px] font-medium m3-pill inline-flex items-center gap-1 hover:opacity-85 disabled:opacity-50"
+                style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+                title="Resume persisted DeepSeek Harness sessions"
+              >
+                <History className="w-3 h-3" />
+                <span>Sessions</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSending || isTracing}
+                onClick={handleNewChat}
+                className="w-7 h-7 m3-pill flex items-center justify-center hover:opacity-85 disabled:opacity-50"
+                style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
+                title="Start a new dsh chat session"
+                aria-label="New chat"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
+
+          {sessionsOpen && (
+            <div
+              className="px-4 py-2.5 space-y-1.5 max-h-40 overflow-y-auto"
+              style={{
+                background: 'rgba(253, 251, 212, 0.65)',
+                borderBottom: '1px solid rgba(113, 54, 0, 0.1)',
+              }}
+            >
+              <div className="flex items-center justify-between text-[10.5px] font-semibold text-cocoa">
+                <span>Persisted dsh Sessions ({savedSessions.length})</span>
+                <button
+                  type="button"
+                  onClick={() => setSessionsOpen(false)}
+                  className="hover:text-espresso"
+                  aria-label="Close sessions list"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+              {savedSessions.length === 0 ? (
+                <p className="text-[11px] text-cocoa/80">
+                  No saved sessions yet. Send a live prompt to persist one in `.dsh/sessions/`.
+                </p>
+              ) : (
+                <div className="space-y-1">
+                  {savedSessions.map((session) => (
+                    <button
+                      key={session.id}
+                      type="button"
+                      onClick={() => handleSelectSavedSession(session.id)}
+                      className="w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between text-[11px] font-mono text-left transition-colors hover:bg-white"
+                      style={{
+                        background:
+                          sessionIdRef.current === session.id
+                            ? 'var(--espresso)'
+                            : 'rgba(255, 255, 255, 0.72)',
+                        color:
+                          sessionIdRef.current === session.id
+                            ? 'var(--cream)'
+                            : 'var(--espresso)',
+                      }}
+                    >
+                      <span className="truncate">{session.id}</span>
+                      <span className="text-[10px] opacity-75 shrink-0 ml-2">
+                        {new Date(session.updatedAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {branches.length > 0 && (
             <div
@@ -1077,10 +1417,12 @@ export function WorkspaceShell() {
                     style={
                       msg.role === 'user'
                         ? { background: 'var(--espresso)', color: 'var(--cream)' }
-                        : { background: 'var(--amber-soft)', color: 'var(--amber)' }
+                        : msg.isError
+                          ? { background: 'rgba(192, 88, 0, 0.16)', color: 'var(--amber)' }
+                          : { background: 'var(--amber-soft)', color: 'var(--amber)' }
                     }
                   >
-                    {msg.role === 'user' ? 'U' : 'V'}
+                    {msg.role === 'user' ? 'U' : msg.isError ? '!' : 'V'}
                   </div>
                   <div className="flex-1 min-w-0 space-y-1.5">
                     <div
@@ -1088,38 +1430,64 @@ export function WorkspaceShell() {
                       style={
                         msg.role === 'user'
                           ? { background: 'var(--tonal)', color: 'var(--espresso)' }
-                          : { color: 'var(--espresso)' }
+                          : msg.isError
+                            ? {
+                                background: 'rgba(192, 88, 0, 0.07)',
+                                border: '1px solid rgba(192, 88, 0, 0.28)',
+                                color: 'var(--espresso)',
+                              }
+                            : { color: 'var(--espresso)' }
                       }
                     >
                       {msg.imagePreview && (
                         <img
                           src={msg.imagePreview}
                           alt="Uploaded reference"
-                          className="max-h-36 rounded-xl border border-cocoa/15 object-contain bg-white"
+                          className="max-h-36 rounded-xl border border-cocoa/15 object-contain bg-white mb-2"
                         />
                       )}
-                      <p className="whitespace-pre-wrap">
-                        {parseInlineNodeChips(msg.text, snapshot).map((segment, segIdx) => {
-                          if (segment.type === 'text') {
-                            return <span key={`txt-${msg.id}-${segIdx}`}>{segment.value}</span>;
-                          }
-                          const matchedNode = snapshot.nodes[segment.nodeId];
-                          return (
-                            <NodeChip
-                              key={`ichip-${msg.id}-${segment.nodeId}-${segIdx}`}
-                              inline
-                              nodeId={segment.nodeId}
-                              label={segment.label}
-                              status={matchedNode?.status}
-                              subtitle={matchedNode?.subtitle}
-                              selected={selectedSet.has(segment.nodeId)}
-                              hovered={snapshot.selection.hoveredNodeId === segment.nodeId}
-                              onHoverChange={hoverNode}
-                              onClick={handleFocusAndFlyToNode}
-                            />
-                          );
-                        })}
-                      </p>
+                      {msg.role === 'ai' && (
+                        <AgentTracePanel
+                          reasoning={msg.reasoning}
+                          isStreaming={msg.isStreaming}
+                          tools={msg.tools}
+                          subagents={msg.subagents}
+                          usage={msg.usage}
+                        />
+                      )}
+                      <ChatMessageContent
+                        text={msg.text}
+                        messageId={msg.id}
+                        snapshot={snapshot}
+                        selectedSet={selectedSet}
+                        onHoverNode={hoverNode}
+                        onClickNode={handleFocusAndFlyToNode}
+                      />
+                      {msg.isError && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                          {msg.retryPrompt && (
+                            <button
+                              type="button"
+                              disabled={isSending || isTracing}
+                              onClick={() => void handleLiveSend(msg.retryPrompt!)}
+                              className="px-2.5 py-1 text-[11px] font-semibold m3-pill inline-flex items-center gap-1 hover:opacity-90 disabled:opacity-50"
+                              style={{ background: 'var(--espresso)', color: 'var(--cream)' }}
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Retry</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSettingsOpen(true)}
+                            className="px-2.5 py-1 text-[11px] font-medium m3-pill inline-flex items-center gap-1 hover:opacity-85"
+                            style={{ background: 'var(--tonal)', color: 'var(--espresso)' }}
+                          >
+                            <Settings className="w-3 h-3" />
+                            <span>Provider Settings</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                     {turnAvailable && msgTurnIndex !== undefined && (
                       <TurnDiffPill
@@ -1139,6 +1507,7 @@ export function WorkspaceShell() {
                 </div>
               );
             })}
+            <div ref={chatEndRef} />
           </div>
 
           {/* Live Tethered Scene Inspector & Node Chips */}
@@ -1220,8 +1589,12 @@ export function WorkspaceShell() {
             )}
           </div>
 
-          {/* Floating Google-Style Pill Composer with On-Demand Image Upload */}
+          {/* Floating Google-Style Pill Composer with Slash Commands & Multiline Support */}
           <div className="p-3.5 pt-2 space-y-2">
+            {showSlashMenu && (
+              <SlashCommandMenu query={input} onSelect={handleSlashCommand} />
+            )}
+
             {(pendingImage || selectedLayerId || focusedCanvasNode || pendingManualEdits.length > 0) && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {pendingManualEdits.length > 0 && (
@@ -1306,7 +1679,7 @@ export function WorkspaceShell() {
             <form
               onSubmit={handleSend}
               onPaste={handleComposerPaste}
-              className="flex items-center gap-2 px-3 py-2 m3-pill"
+              className="flex items-end gap-2 px-3 py-2 rounded-3xl"
               style={{
                 background: 'var(--backdrop)',
                 border: '1.5px solid rgba(113, 54, 0, 0.22)',
@@ -1330,21 +1703,27 @@ export function WorkspaceShell() {
                 <ImagePlus className="w-4 h-4" />
               </button>
 
-              <input
+              <textarea
                 ref={composerInputRef}
-                type="text"
+                rows={1}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void submitPrompt();
+                  }
+                }}
                 placeholder={
                   selectedLayerId && activeSurface === 'traced_svg'
                     ? `Ask primary LLM about "${selectedLayerId}" (manifest only)...`
                     : focusedCanvasNode
                       ? `Ask about "${focusedCanvasNode.label}"...`
                       : dshConnected
-                        ? 'Ask dsh to build or morph a living canvas...'
+                        ? 'Ask dsh or type / for commands (Shift+Enter for newline)...'
                         : 'Explore patches ("next", "add cache", "focus orders-db") or upload an image...'
                 }
-                className="flex-1 bg-transparent text-sm outline-none text-espresso"
+                className="flex-1 bg-transparent text-sm outline-none text-espresso resize-none max-h-32 py-1 leading-snug"
               />
 
               {isSending ? (

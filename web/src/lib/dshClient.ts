@@ -49,6 +49,20 @@ export interface DshProviderSyncResult {
   hasActiveApiKey?: boolean;
 }
 
+const DshSessionListSchema = z.object({
+  sessions: z.array(
+    z.object({
+      id: z.string().min(1),
+      updatedAt: z.number(),
+    }),
+  ),
+});
+
+export interface DshSessionSummary {
+  id: string;
+  updatedAt: number;
+}
+
 const DSH_HEALTH_TIMEOUT_MS = 32_000;
 
 export async function checkDshHealth(): Promise<DshHealthStatus> {
@@ -80,6 +94,17 @@ export async function fetchDshProviderStatus(): Promise<DshProviderStatus | null
     };
   } catch {
     return null;
+  }
+}
+
+export async function fetchDshSessions(): Promise<DshSessionSummary[]> {
+  try {
+    const res = await fetch(`${DSH_API_BASE}/sessions`, { method: 'GET' });
+    if (!res.ok) return [];
+    const parsed = DshSessionListSchema.safeParse(await res.json());
+    return parsed.success ? parsed.data.sessions : [];
+  } catch {
+    return [];
   }
 }
 

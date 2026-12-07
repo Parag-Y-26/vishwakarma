@@ -7,6 +7,27 @@ function textContent(content: readonly { type: string }[]): string {
     : []).join('');
 }
 
+function reasoningContent(content: readonly { type: string }[]): string {
+  return content.flatMap((block) => block.type === 'reasoning' && 'text' in block && typeof block.text === 'string'
+    ? [block.text]
+    : []).join('');
+}
+
+function compactPreview(value: unknown, maxChars = 400): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed.slice(0, maxChars) : undefined;
+  }
+  try {
+    const serialized = JSON.stringify(value);
+    if (!serialized || serialized === '{}') return undefined;
+    return serialized.slice(0, maxChars);
+  } catch {
+    return undefined;
+  }
+}
+
 function readMessageField(value: unknown): string | undefined {
   if (typeof value === 'string' && value.trim().length > 0) return value.trim();
   if (typeof value === 'object' && value !== null && 'message' in value) {
@@ -26,12 +47,66 @@ function extractErrorMessage(data: Record<string, unknown>): string | undefined 
   );
 }
 
+function extractUsageEvent(data: Record<string, unknown>, timestamp?: number): DshEvent | null {
+  const candidate =
+    typeof data.usage === 'object' && data.usage !== null
+      ? (data.usage as Record<string, unknown>)
+      : data;
+  const inputTokens = typeof candidate.inputTokens === 'number'
+    ? candidate.inputTokens
+    : typeof candidate.prompt_tokens === 'number'
+      ? candidate.prompt_tokens
+      : undefined;
+  const outputTokens = typeof candidate.outputTokens === 'number'
+    ? candidate.outputTokens
+    : typeof candidate.completion_tokens === 'number'
+      ? candidate.completion_tokens
+      : undefined;
+  if (inputTokens === undefined || outputTokens === undefined) return null;
+  const reasoningTokens = typeof candidate.reasoningTokens === 'number'
+    ? candidate.reasoningTokens
+    : undefined;
+  const totalTokens = typeof candidate.totalTokens === 'number'
+    ? candidate.totalTokens
+    : typeof candidate.total_tokens === 'number'
+      ? candidate.total_tokens
+      : inputTokens + outputTokens;
+  return {
+    type: 'usage',
+    inputTokens: Math.max(0, inputTokens),
+    outputTokens: Math.max(0, outputTokens),
+    ...(reasoningTokens !== undefined ? { reasoningTokens: Math.max(0, reasoningTokens) } : {}),
+    totalTokens: Math.max(0, totalTokens),
+    timestamp,
+  };
+}
+
 const ERROR_EVENT_TYPES = new Set([
   'error',
   'turn/error',
   'llm/error',
   'agent/error',
   'assistant/error',
+]);
+
+const TEXT_DELTA_EVENT_TYPES = new Set([
+  'text/delta',
+  'assistant/delta',
+  'assistant/text-delta',
+  'stream/text-delta',
+]);
+
+const REASONING_DELTA_EVENT_TYPES = new Set([
+  'reasoning/delta',
+  'assistant/reasoning-delta',
+  'thinking/delta',
+  'stream/reasoning-delta',
+]);
+
+const USAGE_EVENT_TYPES = new Set([
+  'usage',
+  'llm/usage',
+  'turn/usage',
 ]);
 
 /** Project SDK notifications into the small browser-safe canvas/chat event protocol. */
@@ -91,25 +166,58 @@ export function projectNotification(
     }];
   }
 
+  if (TEXT_DELTA_EVENT_TYPES.has(event.type)) {
+    const delta = typeof record.delta === 'string'
+      ? record.delta
+      : typeof record.text === 'string'
+        ? record.text
+        : '';
+    return delta.length > 0 ? [{ type: 'assistant_delta', delta, timestamp }] : [];
+  }
+
+  if (REASONING_DELTA_EVENT_TYPES.has(event.type)) {
+    const delta = typeof record.delta === 'string'
+      ? record.delta
+      : typeof record.text === 'string'
+        ? record.text
+        : '';
+    return delta.length > 0 ? [{ type: 'reasoning_delta', delta, timestamp }] : [];
+  }
+
+  if (USAGE_EVENT_TYPES.has(event.type) || event.type === 'turn/end') {
+    const usageEvent = extractUsageEvent(record, timestamp);
+    if (usageEvent) return [usageEvent];
+  }
+
   if (event.type === 'tool/call' && 'callId' in data && 'name' in data) {
     const callId = String(data.callId);
     const toolName = String(data.name);
     toolNames.set(callId, toolName);
-    return [{ type: 'tool_start', toolName, callId, timestamp }];
+    const input = compactPreview(record.arguments ?? record.input);
+    return [{
+      type: 'tool_start',
+      toolName,
+      callId,
+      ...(input ? { input } : {}),
+      timestamp,
+    }];
   }
   if (event.type === 'tool/result' && 'message' in data) {
     const message = data.message;
     if (typeof message !== 'object' || message === null || !('toolCallId' in message)) return [];
     const callId = String(message.toolCallId);
     const isError = 'isError' in message && message.isError === true;
-    const error = isError && 'content' in message && Array.isArray(message.content)
+    const rawText = 'content' in message && Array.isArray(message.content)
       ? textContent(message.content)
-      : undefined;
+      : '';
+    const error = isError && rawText ? rawText : undefined;
+    const output = !isError ? compactPreview(rawText) : undefined;
     return [{
       type: 'tool_end',
       toolName: toolNames.get(callId) ?? 'unknown',
       callId,
       ok: !isError,
+      ...(output ? { output } : {}),
       ...(error ? { error } : {}),
       timestamp,
     }];
@@ -129,9 +237,16 @@ export function projectNotification(
   if (event.type === 'assistant/message' && 'message' in data) {
     const message = data.message;
     if (typeof message !== 'object' || message === null || !('content' in message) || !Array.isArray(message.content)) return [];
+    const projected: DshEvent[] = [];
+    const reasoning = reasoningContent(message.content);
+    if (reasoning.trim().length > 0) {
+      projected.push({ type: 'reasoning_message', text: reasoning, timestamp });
+    }
     const text = textContent(message.content);
-    if (text.trim().length === 0) return [];
-    return [{ type: 'assistant_message', text, timestamp }];
+    if (text.trim().length > 0) {
+      projected.push({ type: 'assistant_message', text, timestamp });
+    }
+    return projected;
   }
   return [];
 }

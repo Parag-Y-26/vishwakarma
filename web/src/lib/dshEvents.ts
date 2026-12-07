@@ -7,9 +7,25 @@ export const DshEventSchema = z.discriminatedUnion('type', [
     timestamp: z.number().optional(),
   }),
   z.object({
+    type: z.literal('assistant_delta'),
+    delta: z.string(),
+    timestamp: z.number().optional(),
+  }),
+  z.object({
+    type: z.literal('reasoning_delta'),
+    delta: z.string(),
+    timestamp: z.number().optional(),
+  }),
+  z.object({
+    type: z.literal('reasoning_message'),
+    text: z.string(),
+    timestamp: z.number().optional(),
+  }),
+  z.object({
     type: z.literal('tool_start'),
     toolName: z.string(),
     callId: z.string().optional(),
+    input: z.string().optional(),
     timestamp: z.number().optional(),
   }),
   z.object({
@@ -17,6 +33,7 @@ export const DshEventSchema = z.discriminatedUnion('type', [
     toolName: z.string(),
     callId: z.string().optional(),
     ok: z.boolean().optional(),
+    output: z.string().optional(),
     error: z.string().optional(),
     timestamp: z.number().optional(),
   }),
@@ -37,6 +54,14 @@ export const DshEventSchema = z.discriminatedUnion('type', [
     type: z.literal('deliverable_patch'),
     patch: z.unknown(),
     deliverableId: z.string().optional(),
+    timestamp: z.number().optional(),
+  }),
+  z.object({
+    type: z.literal('usage'),
+    inputTokens: z.number().nonnegative(),
+    outputTokens: z.number().nonnegative(),
+    reasoningTokens: z.number().nonnegative().optional(),
+    totalTokens: z.number().nonnegative().optional(),
     timestamp: z.number().optional(),
   }),
   z.object({
