@@ -497,18 +497,23 @@ export function WorkspaceShell() {
 
     let latestText = '';
     let finalResponse = '';
+    let finishReason: string | null = null;
+    let hadCanvasPatch = false;
     let latestDiffSummary: string | undefined;
     try {
       for await (const event of streamDshPrompt({ prompt: effectivePrompt, sessionId }, controller.signal)) {
         if (controller.signal.aborted) break;
         if (event.type === 'run_complete') {
           finalResponse = event.finalResponse;
+          finishReason = event.finishReason;
           continue;
         }
         if (event.type === 'run_error') throw new Error(event.error);
         if (event.type === 'assistant_message') {
-          latestText = event.text;
-          updateAssistant(latestText || 'Canvas updated.', false, latestDiffSummary);
+          if (event.text.trim().length > 0) {
+            latestText = event.text;
+            updateAssistant(latestText, false, latestDiffSummary);
+          }
           continue;
         }
         if (event.type === 'deliverable_patch') {
@@ -516,6 +521,7 @@ export function WorkspaceShell() {
         }
         const patchResult = useSceneStore.getState().ingestCordisEvent(event);
         if (patchResult?.ok) {
+          hadCanvasPatch = true;
           latestDiffSummary = patchResult.diffSummary;
         }
       }
@@ -526,7 +532,20 @@ export function WorkspaceShell() {
       if (editsHeader) {
         useSceneStore.getState().clearManualEdits();
       }
-      const response = finalResponse || latestText || 'Turn complete.';
+      if (finishReason === 'error') {
+        updateAssistant(
+          'Provider returned an error. Check your API key and model in Provider Settings.',
+          true,
+          latestDiffSummary,
+        );
+        return;
+      }
+      const response =
+        finalResponse.trim() ||
+        latestText.trim() ||
+        (hadCanvasPatch
+          ? 'Canvas updated.'
+          : 'No response was returned by the provider. Verify your API key and model ID in Provider Settings.');
       updateAssistant(response, true, latestDiffSummary);
     } catch (error) {
       if (
