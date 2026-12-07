@@ -55,6 +55,16 @@ export const SLASH_COMMANDS: SlashCommandOption[] = [
   },
 ];
 
+export function filterSlashCommands(query: string): SlashCommandOption[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized.startsWith('/')) return [];
+  return SLASH_COMMANDS.filter(
+    (item) =>
+      item.command.startsWith(normalized) ||
+      item.label.toLowerCase().includes(normalized.slice(1)),
+  );
+}
+
 function CommandIcon({ id }: { id: SlashCommandOption['id'] }) {
   switch (id) {
     case 'blueprint':
@@ -73,17 +83,16 @@ function CommandIcon({ id }: { id: SlashCommandOption['id'] }) {
 }
 
 interface SlashCommandMenuProps {
-  query: string;
+  matches: SlashCommandOption[];
+  activeIndex: number;
   onSelect: (option: SlashCommandOption) => void;
 }
 
-export function SlashCommandMenu({ query, onSelect }: SlashCommandMenuProps) {
-  const normalized = query.trim().toLowerCase();
-  const matches = SLASH_COMMANDS.filter(
-    (item) =>
-      item.command.startsWith(normalized) ||
-      item.label.toLowerCase().includes(normalized.slice(1)),
-  );
+export function SlashCommandMenu({
+  matches,
+  activeIndex,
+  onSelect,
+}: SlashCommandMenuProps) {
   if (matches.length === 0) return null;
 
   return (
@@ -96,28 +105,37 @@ export function SlashCommandMenu({ query, onSelect }: SlashCommandMenuProps) {
         border: '1px solid rgba(113, 54, 0, 0.18)',
       }}
     >
-      <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-cocoa">
-        dsh Commands
+      <div className="px-2.5 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-cocoa">
+        <span>dsh Commands</span>
+        <span className="font-mono font-normal opacity-75">↑↓ · Enter · Esc</span>
       </div>
-      {matches.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          onClick={() => onSelect(item)}
-          className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2.5 text-left transition-colors hover:bg-[#F4EFE4]"
-        >
-          <CommandIcon id={item.id} />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-xs font-semibold text-espresso">
-                {item.command}
-              </span>
-              <span className="text-[11px] font-medium text-cocoa">{item.label}</span>
+      {matches.map((item, idx) => {
+        const isActive = idx === activeIndex;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="option"
+            aria-selected={isActive}
+            onClick={() => onSelect(item)}
+            className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2.5 text-left transition-colors"
+            style={{
+              background: isActive ? '#F4EFE4' : 'transparent',
+            }}
+          >
+            <CommandIcon id={item.id} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs font-semibold text-espresso">
+                  {item.command}
+                </span>
+                <span className="text-[11px] font-medium text-cocoa">{item.label}</span>
+              </div>
+              <p className="text-[10.5px] text-cocoa/80 truncate">{item.description}</p>
             </div>
-            <p className="text-[10.5px] text-cocoa/80 truncate">{item.description}</p>
-          </div>
-        </button>
-      ))}
+          </button>
+        );
+      })}
     </div>
   );
 }

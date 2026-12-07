@@ -57,15 +57,21 @@ export interface StreamUnlimitedSvgTraceParams {
   onProgress: (snapshot: TraceProgressSnapshot) => void;
 }
 
+function adaptiveThrottleMs(baseThrottleMs: number, bytes: number): number {
+  if (bytes > 65_536) return Math.max(baseThrottleMs, 650);
+  if (bytes > 24_576) return Math.max(baseThrottleMs, 350);
+  return baseThrottleMs;
+}
+
 /**
  * Streams SSE tokens from `/api/unlimited-svg`, extracts progressive `<svg>` markup,
- * sanitizes via `makeSvgInteractive`, and throttles DOM updates to ~150ms.
+ * sanitizes via `makeSvgInteractive`, and scales DOM throttle adaptively with payload size.
  */
 export async function streamUnlimitedSvgTrace(
   params: StreamUnlimitedSvgTraceParams,
 ): Promise<TraceProgressSnapshot> {
   const fetchFn = params.fetchImpl ?? fetch;
-  const throttleMs = params.throttleMs ?? STREAM_THROTTLE_MS;
+  const baseThrottleMs = params.throttleMs ?? STREAM_THROTTLE_MS;
 
   const response = await fetchFn('/api/unlimited-svg', {
     method: 'POST',
@@ -127,8 +133,9 @@ export async function streamUnlimitedSvgTrace(
   };
 
   const scheduleUpdate = () => {
+    const effectiveThrottle = adaptiveThrottleMs(baseThrottleMs, totalBytes);
     const elapsed = Date.now() - lastEmitAt;
-    if (elapsed >= throttleMs) {
+    if (elapsed >= effectiveThrottle) {
       flushThrottled();
       return;
     }
@@ -139,7 +146,7 @@ export async function streamUnlimitedSvgTrace(
           lastEmitAt = Date.now();
           params.onProgress(buildSnapshot(false));
         }
-      }, Math.max(0, throttleMs - elapsed));
+      }, Math.max(0, effectiveThrottle - elapsed));
     }
   };
 
